@@ -1,0 +1,85 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  @apply bg-ft-bg font-sans text-sm text-ft-text;
+}
+
+@layer components {
+  .btn {
+    @apply cursor-pointer rounded-lg border border-ft-blue bg-ft-blue px-3.5 py-2 text-sm text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45;
+  }
+  .btn-ghost {
+    @apply border-ft-blue bg-white text-ft-blue;
+  }
+  .panel {
+    @apply mb-3.5 rounded-xl bg-white p-[18px] shadow-[0_1px_3px_rgba(0,0,0,.06)];
+  }
+  .panel h2 {
+    @apply mb-3 mt-0 text-base font-semibold;
+  }
+  .input {
+    @apply w-full rounded-lg border border-ft-field bg-white px-3 py-[11px] text-[15px] focus:border-ft-blue focus:outline focus:outline-2 focus:outline-ft-sky read-only:bg-ft-bg read-only:text-ft-muted;
+  }
+  .input-sm {
+    @apply rounded-lg border border-ft-field bg-white px-[11px] py-[9px] text-sm;
+  }
+  .lbl {
+    @apply mb-1.5 block text-[13px] font-semibold;
+  }
+  .hint {
+    @apply mt-1.5 text-xs text-ft-muted;
+  }
+  .tbl {
+    @apply w-full border-collapse text-[13px];
+  }
+  .tbl th,
+  .tbl td {
+    @apply border-b border-ft-line px-2 py-[9px] text-left align-middle;
+  }
+  .tbl th {
+    @apply sticky top-0 bg-white text-xs font-semibold uppercase tracking-wide text-ft-muted;
+  }
+  .tbl tr.click {
+    @apply cursor-pointer;
+  }
+  .tbl tr.click:hover td {
+    @apply bg-[#F0F6FF];
+  }
+  .scroll {
+    @apply max-h-[460px] overflow-auto rounded-lg;
+  }
+  .tab {
+    @apply cursor-pointer rounded-full border border-ft-line bg-white px-3.5 py-[7px] text-ft-text;
+  }
+  .tab-on {
+    @apply border-ft-blue bg-ft-blue text-white;
+  }
+}
+
+/* Printing: only the job card sheet is visible */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .print-area,
+  .print-area * {
+    visibility: visible;
+  }
+  .print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    grid-template-columns: repeat(3, 1fr) !important;
+  }
+}

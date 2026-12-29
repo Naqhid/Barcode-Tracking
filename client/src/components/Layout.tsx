@@ -1,0 +1,87 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
+
+const NAV: [string, string, string][] = [
+  ['/dashboard', '▦', 'Dashboard'],
+  ['/orders', '✚', 'Orders'],
+  ['/planning', '▤', 'Planning'],
+  ['/scan', '⌁', 'Scan Form'],
+  ['/jobs', '☰', 'Job Cards'],
+  ['/reports', '▥', 'Reports'],
+];
+
+const TITLES: Record<string, string> = {
+  '/dashboard': 'Dashboard',
+  '/orders': 'Customer Orders',
+  '/planning': 'Planning',
+  '/scan': 'Scan Form',
+  '/jobs': 'Job Cards',
+  '/reports': 'Reports',
+};
+
+function Clock() {
+  const fmt = () =>
+    new Date().toLocaleString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const [t, setT] = useState(fmt);
+  useEffect(() => {
+    const id = setInterval(() => setT(fmt()), 30000);
+    return () => clearInterval(id);
+  }, []);
+  return <div className="text-[13px] text-ft-muted">{t}</div>;
+}
+
+export default function Layout({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const { pathname } = useLocation();
+  return (
+    <div className="flex min-h-full">
+      <aside
+        className={`fixed top-0 z-30 flex h-screen w-[230px] shrink-0 flex-col bg-ft-navy text-white transition-[left] duration-200 min-[861px]:sticky min-[861px]:left-0 ${
+          open ? 'left-0' : '-left-[240px]'
+        }`}
+      >
+        <div className="border-b border-white/15 px-[18px] py-5 text-base font-bold">
+          Barcode Tracking
+          <small className="mt-[3px] block text-xs font-normal opacity-80">Upper Production</small>
+        </div>
+        <nav className="flex-1 py-2.5">
+          {NAV.map(([to, ico, label]) => (
+            <NavLink
+              key={to}
+              to={to}
+              onClick={() => setOpen(false)}
+              className={({ isActive }) =>
+                `flex w-full cursor-pointer items-center gap-2.5 py-3 text-left text-sm text-white no-underline hover:bg-white/10 ${
+                  isActive ? 'border-l-4 border-ft-sky bg-white/15 pl-[14px] pr-[18px]' : 'px-[18px] opacity-85'
+                }`
+              }
+            >
+              <span className="w-5 text-center">{ico}</span>
+              {label}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="border-t border-white/15 px-[18px] py-3.5 text-[13px]">
+          Supervisor
+          <small className="block opacity-80">Upper Production · Shift A</small>
+        </div>
+      </aside>
+      {open && <div className="fixed inset-0 z-[25] bg-black/35 min-[861px]:hidden" onClick={() => setOpen(false)} />}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-[5] flex items-center gap-3.5 border-b border-ft-line bg-white px-6 py-3.5 max-[860px]:px-3.5">
+          <button
+            aria-label="Menu"
+            className="cursor-pointer rounded-lg border border-ft-line bg-transparent px-2.5 py-1.5 text-base min-[861px]:hidden"
+            onClick={() => setOpen(true)}
+          >
+            ☰
+          </button>
+          <h1 className="m-0 flex-1 text-lg font-semibold">{TITLES[pathname] || 'Dashboard'}</h1>
+          <Clock />
+        </header>
+        <main className="w-full max-w-[1320px] px-6 py-5 max-[860px]:p-3.5">{children}</main>
+      </div>
+    </div>
+  );
+}
