@@ -20,16 +20,19 @@ export const api = {
 
 /** Load a GET endpoint; call reload() to fetch again. Pass null to skip. */
 export function useFetch<T>(path: string | null) {
-  const [data, setData] = useState<T | null>(null);
+  const [res, setRes] = useState<{ path: string; data: T } | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!path) return;
     let live = true;
-    api.get<T>(path).then((d) => live && setData(d)).catch(() => undefined);
+    api.get<T>(path).then((d) => live && setRes({ path, data: d })).catch(() => undefined);
     return () => {
       live = false;
     };
   }, [path, tick]);
   const reload = useCallback(() => setTick((t) => t + 1), []);
+  // data from a different path (e.g. the previous report tab) is never returned
+  // while the new request is loading. Reloading the same path keeps the old data (no flicker).
+  const data = res && res.path === path ? res.data : null;
   return { data, reload };
 }

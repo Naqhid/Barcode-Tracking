@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { api, useFetch } from '../api';
+import ExportMenu from '../components/ExportMenu';
 import { Badge, Empty, Field, notify, useConfirm } from '../components/ui';
 import { DCOL, fmt, GREEN, GREY, PAIRS } from '../lib/util';
 import type { Order, SizeRow } from '../types';
@@ -176,7 +177,19 @@ export default function Orders() {
       </div>
 
       <div className="panel">
-        <h2>Saved orders</h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+          <h2 className="!mb-0">Saved orders</h2>
+          <ExportMenu
+            title="Saved orders"
+            fileName="orders"
+            getData={() => ({
+              head: ['Order no', 'Customer', 'Party no', 'Article', 'Part no', 'Colour', 'Delivery date', 'Sizes', 'Total', 'Planned', 'Balance'],
+              rows: (orders.data || []).map((o) => [
+                o.orderNo, o.customer, o.party, o.article, o.part, o.color, o.due, sizeText(o), o.total, o.planned, o.total - o.planned,
+              ]),
+            })}
+          />
+        </div>
         <div className="scroll">
           <table className="tbl">
             <thead>

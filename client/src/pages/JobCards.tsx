@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useFetch } from '../api';
 import { CardBadge, Empty } from '../components/ui';
-import { nextOf, PAIRS } from '../lib/util';
+import ExportMenu from '../components/ExportMenu';
+import { labelOf, nextOf, PAIRS } from '../lib/util';
 import type { Card } from '../types';
 
 export default function JobCards({ onOpen }: { onOpen: (id: string) => void }) {
@@ -19,6 +20,16 @@ export default function JobCards({ onOpen }: { onOpen: (id: string) => void }) {
           <option value="wip">In progress</option>
           <option value="packed">Packed</option>
         </select>
+      </div>
+      <div className="mb-2">
+        <ExportMenu
+          title="Job cards"
+          fileName="job-cards"
+          getData={() => ({
+            head: ['Job card', 'Batch', 'Customer', 'Style', 'Part no', 'Pairs', 'Location / status', 'Next step'],
+            rows: (data || []).map((c) => [c.id, c.batch, c.customer, c.article, c.part, PAIRS, labelOf(c), nextOf(c)]),
+          })}
+        />
       </div>
       <div className="hint mb-2">Click a job card to open it in the scan form.</div>
       <div className="scroll">

@@ -1,10 +1,17 @@
 import { useState, type ReactNode } from 'react';
 import { useFetch } from '../api';
 import { Badge, CardBadge, Empty, Tabs } from '../components/ui';
-import { DCOL, downloadCsv, fmt, nextOf, PAIRS } from '../lib/util';
+import ExportMenu from '../components/ExportMenu';
+import { DCOL, fmt, nextOf, PAIRS } from '../lib/util';
 import type { Card } from '../types';
 
 type Rep = 'dept' | 'wip' | 'batch' | 'detail';
+const TITLES: Record<Rep, string> = {
+  dept: 'Department output',
+  wip: 'WIP & arrears',
+  batch: 'Batch progress',
+  detail: 'Detailed report',
+};
 type Cell = string | number | { csv: string | number; node: ReactNode };
 interface Model {
   summary: ReactNode;
@@ -91,14 +98,16 @@ export default function Reports() {
           value={rep}
           onChange={setRep}
         />
-        <button
-          className="btn btn-ghost"
-          type="button"
-          disabled={!m}
-          onClick={() => m && downloadCsv(`report-${rep}.csv`, m.head, m.rows.map((r) => r.map(csvOf)))}
-        >
-          Export CSV
-        </button>
+        <ExportMenu
+          title={TITLES[rep]}
+          fileName={`report-${rep}`}
+          getData={() => {
+            if (!m) return null;
+            const rows = m.rows.map((r) => r.map(csvOf));
+            if (m.total) rows.push(['Total', '', '', ...m.total.map(fmt)]);
+            return { head: m.head, rows };
+          }}
+        />
       </div>
       {m && (
         <>
