@@ -1,38 +1,95 @@
 import { Router } from 'express';
-import { pool } from '../db.js';
+import { florence, pool } from '../db.js';
+import { need } from '../auth.js';
 import { asyncH, HttpError, loadOrders, PAIRS } from '../lib.js';
 
 const r = Router();
+const str = (v) => String(v || '').trim();
 
-/* ---------- Size master ---------- */
-r.get('/sizes', asyncH(async (req, res) => {
-  const [rows] = await pool.query(`
-    SELECT m.size_no AS size,
-           EXISTS(SELECT 1 FROM order_sizes s WHERE s.size_no = m.size_no AND s.qty > 0) AS used
-    FROM size_master m ORDER BY m.size_no`);
-  res.json(rows.map((x) => ({ size: x.size, used: !!x.used })));
+/* ---------- Size master: gender + size type -> list of sizes ---------- */
+const validSize = (v) => {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 99) throw new HttpError(400, 'Sizes must be whole numbers between 1 and 99.');
+  return n;
+};
+
+r.get('/size-groups', asyncH(async (req, res) => {
+  const [groups] = await pool.query(
+    'SELECT g.id, g.gender, g.size_type, (SELECT COUNT(*) FROM orders o WHERE o.size_group_id = g.id) AS orders FROM size_groups g ORDER BY g.gender, g.size_type');
+  const [sizes] = await pool.query(`
+    SELECT s.group_id, s.size_no,
+           EXISTS(SELECT 1 FROM order_sizes os JOIN orders o ON o.id = os.order_id
+                  WHERE o.size_group_id = s.group_id AND os.size_no = s.size_no AND os.qty > 0) AS used
+    FROM size_group_sizes s ORDER BY s.size_no`);
+  res.json(groups.map((g) => ({
+    id: g.id,
+    gender: g.gender,
+    sizeType: g.size_type,
+    orders: Number(g.orders),
+    sizes: sizes.filter((s) => s.group_id === g.id).map((s) => ({ size: s.size_no, used: !!s.used })),
+  })));
 }));
 
-r.post('/sizes', asyncH(async (req, res) => {
-  const size = Number(req.body.size);
-  if (!Number.isInteger(size) || size < 1 || size > 99) throw new HttpError(400, 'Enter a size between 1 and 99.');
-  const [[ex]] = await pool.query('SELECT COUNT(*) n FROM size_master WHERE size_no = ?', [size]);
-  if (ex.n) throw new HttpError(409, `Size ${size} is already in the master.`);
-  await pool.query('INSERT INTO size_master (size_no) VALUES (?)', [size]);
-  res.status(201).json({ size });
+r.post('/size-groups', need('sizes'), asyncH(async (req, res) => {
+  const gender = str(req.body.gender);
+  const sizeType = str(req.body.sizeType);
+  if (!gender) throw new HttpError(400, 'Choose the gender.');
+  if (!sizeType) throw new HttpError(400, 'Enter the size type (e.g. UK, EU, US).');
+  const sizes = [...new Set((Array.isArray(req.body.sizes) ? req.body.sizes : []).map(validSize))];
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [ins] = await conn.query('INSERT INTO size_groups (gender, size_type) VALUES (?,?)', [gender, sizeType]);
+    if (sizes.length) await conn.query('INSERT INTO size_group_sizes (group_id, size_no) VALUES ?', [sizes.map((s) => [ins.insertId, s])]);
+    await conn.commit();
+    res.status(201).json({ id: ins.insertId });
+  } catch (e) {
+    await conn.rollback();
+    if (e.code === 'ER_DUP_ENTRY') throw new HttpError(409, `${gender} · ${sizeType} already exists.`);
+    throw e;
+  } finally {
+    conn.release();
+  }
 }));
 
-r.delete('/sizes/:size', asyncH(async (req, res) => {
-  const size = Number(req.params.size);
-  const [[u]] = await pool.query('SELECT COUNT(*) n FROM order_sizes WHERE size_no = ? AND qty > 0', [size]);
-  if (u.n) throw new HttpError(409, `Size ${size} is used by a saved order.`);
-  await pool.query('DELETE FROM size_master WHERE size_no = ?', [size]);
+r.delete('/size-groups/:id', need('sizes'), asyncH(async (req, res) => {
+  const [[u]] = await pool.query('SELECT COUNT(*) n FROM orders WHERE size_group_id = ?', [req.params.id]);
+  if (u.n) throw new HttpError(409, 'This size group is used by saved orders.');
+  await pool.query('DELETE FROM size_groups WHERE id = ?', [req.params.id]);
   res.json({ ok: true });
 }));
 
-/* ---------- Orders ---------- */
-const str = (v) => String(v || '').trim();
+r.post('/size-groups/:id/sizes', need('sizes'), asyncH(async (req, res) => {
+  const size = validSize(req.body.size);
+  const [[g]] = await pool.query('SELECT COUNT(*) n FROM size_groups WHERE id = ?', [req.params.id]);
+  if (!g.n) throw new HttpError(404, 'Size group not found.');
+  const [[ex]] = await pool.query('SELECT COUNT(*) n FROM size_group_sizes WHERE group_id = ? AND size_no = ?', [req.params.id, size]);
+  if (ex.n) throw new HttpError(409, `Size ${size} is already in this group.`);
+  await pool.query('INSERT INTO size_group_sizes (group_id, size_no) VALUES (?,?)', [req.params.id, size]);
+  res.status(201).json({ size });
+}));
 
+r.delete('/size-groups/:id/sizes/:size', need('sizes'), asyncH(async (req, res) => {
+  const size = validSize(req.params.size);
+  const [[u]] = await pool.query(
+    `SELECT COUNT(*) n FROM order_sizes os JOIN orders o ON o.id = os.order_id
+     WHERE o.size_group_id = ? AND os.size_no = ? AND os.qty > 0`, [req.params.id, size]);
+  if (u.n) throw new HttpError(409, `Size ${size} is used by a saved order.`);
+  await pool.query('DELETE FROM size_group_sizes WHERE group_id = ? AND size_no = ?', [req.params.id, size]);
+  res.json({ ok: true });
+}));
+
+/* ---------- Lookups from the florence database (read-only) ---------- */
+const lookup = (table) => asyncH(async (req, res) => {
+  const [rows] = await florence.query(
+    `SELECT name, code FROM ${table} WHERE is_active = 1 AND deleted_at IS NULL AND name <> '' ORDER BY name`);
+  res.json(rows.map((x) => ({ name: x.name, code: x.code || x.name })));
+});
+r.get('/florence/customers', lookup('customers'));
+r.get('/florence/styles', lookup('styles')); // used as "Article"
+r.get('/florence/colors', lookup('colors'));
+
+/* ---------- Orders ---------- */
 function readFields(b) {
   const o = {
     customer: str(b.customer),
@@ -45,25 +102,27 @@ function readFields(b) {
   if (!o.customer) throw new HttpError(400, 'Enter the customer name.');
   if (!o.party) throw new HttpError(400, 'Enter the party number.');
   if (!o.article) throw new HttpError(400, 'Enter the article.');
-  if (!o.part) throw new HttpError(400, 'Enter the style / part number.');
+  if (!o.part) throw new HttpError(400, 'Enter the customer / style number.');
   if (!o.color) throw new HttpError(400, 'Enter the colour.');
   return o;
 }
 
 async function readSizes(b) {
-  const [master] = await pool.query('SELECT size_no FROM size_master');
+  const groupId = Number(b.sizeGroupId);
+  const [master] = await pool.query('SELECT size_no FROM size_group_sizes WHERE group_id = ?', [groupId]);
+  if (!master.length) throw new HttpError(400, 'Choose a gender / size type that has sizes in the size master.');
   const valid = new Set(master.map((m) => m.size_no));
   const sizes = Object.entries(b.sizes || {})
     .map(([k, q]) => [Number(k), Number(q)])
     .filter(([, q]) => q > 0);
   for (const [s, q] of sizes) {
-    if (!valid.has(s)) throw new HttpError(400, `Size ${s} is not in the size master.`);
+    if (!valid.has(s)) throw new HttpError(400, `Size ${s} is not in the selected size group.`);
     if (!Number.isInteger(q)) throw new HttpError(400, `Size ${s}: quantity must be a whole number.`);
   }
   const total = sizes.reduce((a, [, q]) => a + q, 0);
-  if (total <= 0) throw new HttpError(400, 'Enter the size quantities in the Size master first.');
+  if (total <= 0) throw new HttpError(400, 'Enter the size quantities.');
   if (total % PAIRS !== 0) throw new HttpError(400, `Total ${total} pairs must be a multiple of ${PAIRS} (one job card = ${PAIRS} pairs).`);
-  return { sizes, total };
+  return { groupId, sizes, total };
 }
 
 r.get('/orders', asyncH(async (req, res) => {
@@ -71,21 +130,21 @@ r.get('/orders', asyncH(async (req, res) => {
   res.json(orders.map(({ id, ...o }) => o));
 }));
 
-r.post('/orders', asyncH(async (req, res) => {
+r.post('/orders', need('orders'), asyncH(async (req, res) => {
   const orderNo = str(req.body.orderNo).toUpperCase();
   if (!str(req.body.customer)) throw new HttpError(400, 'Enter the customer name.');
   if (!orderNo) throw new HttpError(400, 'Enter the order number.');
   const [[dup]] = await pool.query('SELECT COUNT(*) n FROM orders WHERE order_no = ?', [orderNo]);
   if (dup.n) throw new HttpError(409, `Order ${orderNo} already exists.`);
   const o = readFields(req.body);
-  const { sizes, total } = await readSizes(req.body);
+  const { groupId, sizes, total } = await readSizes(req.body);
 
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
     const [ins] = await conn.query(
-      'INSERT INTO orders (order_no, customer, party_no, article, part_no, color, due_date) VALUES (?,?,?,?,?,?,?)',
-      [orderNo, o.customer, o.party, o.article, o.part, o.color, o.due]);
+      'INSERT INTO orders (order_no, customer, party_no, article, part_no, color, due_date, size_group_id) VALUES (?,?,?,?,?,?,?,?)',
+      [orderNo, o.customer, o.party, o.article, o.part, o.color, o.due, groupId]);
     await conn.query('INSERT INTO order_sizes (order_id, size_no, qty) VALUES ?',
       [sizes.map(([s, q]) => [ins.insertId, s, q])]);
     await conn.commit();
@@ -99,7 +158,7 @@ r.post('/orders', asyncH(async (req, res) => {
 }));
 
 /** Unplanned order: everything editable. Planned order: only customer, party, article, colour, date. */
-r.put('/orders/:orderNo', asyncH(async (req, res) => {
+r.put('/orders/:orderNo', need('orders'), asyncH(async (req, res) => {
   const orderNo = req.params.orderNo.toUpperCase();
   const all = await loadOrders(pool);
   const cur = all.find((x) => x.orderNo === orderNo);
@@ -115,6 +174,7 @@ r.put('/orders/:orderNo', asyncH(async (req, res) => {
       'UPDATE orders SET customer=?, party_no=?, article=?, part_no=?, color=?, due_date=? WHERE id=?',
       [o.customer, o.party, o.article, o.part, o.color, o.due, cur.id]);
     if (sz) {
+      await conn.query('UPDATE orders SET size_group_id = ? WHERE id = ?', [sz.groupId, cur.id]);
       await conn.query('DELETE FROM order_sizes WHERE order_id = ?', [cur.id]);
       await conn.query('INSERT INTO order_sizes (order_id, size_no, qty) VALUES ?',
         [sz.sizes.map(([s, q]) => [cur.id, s, q])]);
@@ -129,7 +189,7 @@ r.put('/orders/:orderNo', asyncH(async (req, res) => {
   }
 }));
 
-r.delete('/orders/:orderNo', asyncH(async (req, res) => {
+r.delete('/orders/:orderNo', need('orders'), asyncH(async (req, res) => {
   const orderNo = req.params.orderNo.toUpperCase();
   const all = await loadOrders(pool);
   const cur = all.find((x) => x.orderNo === orderNo);

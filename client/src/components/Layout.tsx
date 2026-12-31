@@ -1,22 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 
-const NAV: [string, string, string][] = [
-  ['/dashboard', '▦', 'Dashboard'],
-  ['/orders', '✚', 'Orders'],
-  ['/planning', '▤', 'Planning'],
-  ['/scan', '⌁', 'Scan Form'],
-  ['/jobs', '☰', 'Job Cards'],
-  ['/reports', '▥', 'Reports'],
-];
+import { PAGE_LIST, useAuth } from '../auth';
+
+const ICONS: Record<string, string> = {
+  dashboard: '▦', orders: '✚', sizes: '◫', planning: '▤', scan: '⌁', jobs: '☰', reports: '▥', users: '☺',
+};
 
 const TITLES: Record<string, string> = {
-  '/dashboard': 'Dashboard',
+  ...Object.fromEntries(PAGE_LIST.map(([to, , label]) => [to, label])),
   '/orders': 'Customer Orders',
-  '/planning': 'Planning',
-  '/scan': 'Scan Form',
-  '/jobs': 'Job Cards',
-  '/reports': 'Reports',
 };
 
 function Clock() {
@@ -36,6 +29,8 @@ export default function Layout({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false); // mobile drawer
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebar') === 'collapsed'); // desktop icon rail
   const { pathname } = useLocation();
+  const { user, can, logout } = useAuth();
+  const NAV = PAGE_LIST.filter(([, key]) => can(key));
 
   const toggle = () => {
     if (window.matchMedia(DESKTOP).matches) {
@@ -64,7 +59,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         </div>
         {collapsed && <div className="hidden border-b border-white/15 py-5 text-center text-base font-bold min-[861px]:block">BT</div>}
         <nav className="flex-1 py-2.5">
-          {NAV.map(([to, ico, label]) => (
+          {NAV.map(([to, key, label]) => (
             <NavLink
               key={to}
               to={to}
@@ -76,14 +71,15 @@ export default function Layout({ children }: { children: ReactNode }) {
                 } ${isActive ? 'border-l-4 border-ft-sky bg-white/15 pl-[14px] pr-[18px] min-[861px]:pl-0 min-[861px]:pr-0' : 'px-[18px] opacity-85'}`
               }
             >
-              <span className="w-5 shrink-0 text-center">{ico}</span>
+              <span className="w-5 shrink-0 text-center">{ICONS[key]}</span>
               <span className={hideLabel}>{label}</span>
             </NavLink>
           ))}
         </nav>
         <div className={`whitespace-nowrap border-t border-white/15 px-[18px] py-3.5 text-[13px] ${hideLabel}`}>
-          Supervisor
-          <small className="block opacity-80">Upper Production · Shift A</small>
+          {user.name}
+          <small className="block opacity-80">{user.role}</small>
+          <button type="button" className="mt-1.5 cursor-pointer border-0 bg-transparent p-0 text-xs text-white underline opacity-85" onClick={logout}>Sign out</button>
         </div>
       </aside>
       {open && <div className="fixed inset-0 z-[25] bg-black/35 min-[861px]:hidden" onClick={() => setOpen(false)} />}

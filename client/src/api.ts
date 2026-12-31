@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const token = localStorage.getItem('token');
   const r = await fetch('/api' + path, {
     method,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== '/auth/login') {
+    localStorage.removeItem('token');
+    window.dispatchEvent(new Event('auth-expired'));
+  }
   if (!r.ok) throw new Error(j.error || `Request failed (${r.status})`);
   return j as T;
 }

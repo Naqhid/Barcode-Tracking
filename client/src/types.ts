@@ -3,9 +3,12 @@ export interface Order {
   customer: string;
   party: string;
   article: string;
-  part: string;
+  part: string; // Customer / style no
   color: string;
   due: string;
+  sizeGroupId: number | null;
+  gender: string;
+  sizeType: string;
   sizes: Record<string, number>;
   total: number;
   planned: number;
@@ -15,6 +18,7 @@ export interface Card {
   id: string;
   batch: string;
   orderNo: string;
+  party: string;
   customer: string;
   article: string;
   part: string;
@@ -23,9 +27,12 @@ export interface Card {
   open: number; // department currently IN (1..4), 0 = none
 }
 
-export interface SizeRow {
-  size: number;
-  used: boolean;
+export interface SizeGroup {
+  id: number;
+  gender: string;
+  sizeType: string;
+  orders: number;
+  sizes: { size: number; used: boolean }[];
 }
 
 export interface PlanRow {
@@ -33,6 +40,8 @@ export interface PlanRow {
   orderNo: string;
   pairs: string;
   error: string;
+  unplanned: number | null;
+  balance: number | null;
 }
 
 export interface PlanResult {
@@ -49,4 +58,32 @@ export interface LogRow {
   part: string;
   status: string;
   lastScan: string | null;
+}
+
+export interface User {
+  id: number;
+  username: string;
+  name: string;
+  role: string;
+  isAdmin: boolean;
+  pages: string[];
+  depts: number[]; // 1..4
+}
+
+export interface Role {
+  id: number;
+  name: string;
+  isAdmin: boolean;
+  pages: string[];
+  depts: number[];
+  users: number;
+}
+
+export interface UserRow {
+  id: number;
+  username: string;
+  name: string;
+  roleId: number;
+  role: string;
+  active: boolean;
 }

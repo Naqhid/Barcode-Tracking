@@ -1,6 +1,6 @@
 import { useState, type ChangeEvent } from 'react';
 import { api, useFetch } from '../api';
-import { Badge, Empty, notify, Tabs, useConfirm } from '../components/ui';
+import { Badge, Empty, hit, notify, SearchBox, Tabs, useConfirm } from '../components/ui';
 import { Code39 } from '../lib/barcode';
 import { DCOL, DEPTS, fmt, GREEN, GREY, PAIRS } from '../lib/util';
 import type { Card, Order, PlanResult, PlanRow } from '../types';
@@ -16,19 +16,41 @@ interface BatchRow {
 const setPickMsg = notify;
 const setBulkMsg = notify;
 
-function parseCsv(text: string): { rows?: { row: number; orderNo: string; pairs: string }[]; error?: string } {
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  if (!lines.length) return { error: 'The file is empty.' };
-  const head = lines[0].split(',').map((h) => h.trim().toLowerCase());
+type InRow = { row: number; orderNo: string; pairs: string };
+
+/** Read an Excel (.xlsx/.xls) or CSV plan file. Rows with no pairs are skipped (an unfilled template row). */
+async function parseSheet(file: File): Promise<{ rows?: InRow[]; error?: string }> {
+  const XLSX = await import('xlsx');
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  if (!ws) return { error: 'The file is empty.' };
+  const data = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '', blankrows: false });
+  if (!data.length) return { error: 'The file is empty.' };
+  const norm = (h: unknown) => String(h).trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const head = data[0].map(norm);
   const iNo = head.indexOf('order_no');
   const iQ = head.findIndex((h) => h === 'pairs' || h === 'qty');
-  if (iNo < 0 || iQ < 0) return { error: 'The header must contain order_no and pairs columns.' };
-  return {
-    rows: lines.slice(1).map((l, i) => {
-      const p = l.split(',');
-      return { row: i + 2, orderNo: (p[iNo] || '').trim(), pairs: (p[iQ] || '').trim() };
-    }),
-  };
+  if (iNo < 0 || iQ < 0) return { error: 'The header must contain order_no and pairs columns. Download the template.' };
+  const rows: InRow[] = [];
+  data.slice(1).forEach((r, i) => {
+    const orderNo = String(r[iNo] ?? '').trim();
+    const pairs = String(r[iQ] ?? '').trim();
+    if (pairs !== '' || orderNo !== '') rows.push({ row: i + 2, orderNo, pairs });
+  });
+  // rows that only name an order (pairs blank) are template leftovers
+  return { rows: rows.filter((x) => x.pairs !== '') };
+}
+
+/** Excel template: one row per order that still has unplanned pairs; fill in "pairs". */
+async function downloadTemplate(open: Order[]) {
+  const XLSX = await import('xlsx');
+  const head = ['order_no', 'pairs', 'customer', 'article', 'customer_style_no', 'order_total', 'unplanned', 'balance_after_plan'];
+  const body = open.map((o, i) => [o.orderNo, '', o.customer, o.article, o.part, o.total, o.total - o.planned, { t: 'n', f: `G${i + 2}-N(B${i + 2})` }]);
+  const ws = XLSX.utils.aoa_to_sheet([head, ...(body.length ? body : [['', '']])]);
+  ws['!cols'] = head.map((h) => ({ wch: Math.max(h.length + 2, 16) }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Plan');
+  XLSX.writeFile(wb, 'plan-template.xlsx');
 }
 
 export default function Planning() {
@@ -64,7 +86,11 @@ export default function Planning() {
 
   /* bulk upload */
   const [bulk, setBulk] = useState<PlanRow[]>([]);
-  const [bulkIn, setBulkIn] = useState<{ row: number; orderNo: string; pairs: string }[]>([]);
+  const [bulkIn, setBulkIn] = useState<InRow[]>([]);
+  const [qOpen, setQOpen] = useState('');
+  const [qStatus, setQStatus] = useState('');
+  const [qBatch, setQBatch] = useState('');
+  const [qBulk, setQBulk] = useState('');
   const [bulkOk, setBulkOk] = useState(false);
 
   async function onFile(e: ChangeEvent<HTMLInputElement>) {
@@ -73,9 +99,9 @@ export default function Planning() {
     setBulkOk(false);
     setBulkMsg(null);
     if (!f) return;
-    const p = parseCsv(await f.text());
+    const p = await parseSheet(f).catch(() => ({ error: 'Could not read the file. Use the Excel template or a CSV.' }) as { rows?: InRow[]; error?: string });
     if (p.error || !p.rows) return setBulkMsg({ text: p.error || 'Invalid file.', ok: false });
-    if (!p.rows.length) return setBulkMsg({ text: 'No plan rows found in the file.', ok: false });
+    if (!p.rows.length) return setBulkMsg({ text: 'No plan rows found. Fill in the pairs column.', ok: false });
     try {
       const r = await api.post<PlanResult>('/plan', { rows: p.rows, commit: false });
       setBulk(r.rows);
@@ -140,7 +166,10 @@ export default function Planning() {
 
         {mode === 'orders' ? (
           <div>
-            <div className="hint mb-2">Tick the orders to plan and check the pairs. Only unplanned pairs can be planned, in multiples of 12.</div>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="hint">Tick the orders to plan and check the pairs. Only unplanned pairs can be planned, in multiples of 12.</div>
+              <SearchBox value={qOpen} onChange={setQOpen} placeholder="Search orders" />
+            </div>
             <div className="scroll">
               <table className="tbl">
                 <thead>
@@ -148,11 +177,11 @@ export default function Planning() {
                     <th className="w-9">
                       <input type="checkbox" onChange={(e) => setPicked(Object.fromEntries(open.map((o) => [o.orderNo, e.target.checked])))} />
                     </th>
-                    {['Order no', 'Customer', 'Article', 'Part no', 'Colour', 'Order total', 'Unplanned', 'Plan pairs'].map((h) => <th key={h}>{h}</th>)}
+                    {['Order no', 'Customer', 'Article', 'Customer/Style no', 'Colour', 'Order total', 'Unplanned', 'Plan pairs'].map((h) => <th key={h}>{h}</th>)}
                   </tr>
                 </thead>
                 <tbody>
-                  {open.map((o) => (
+                  {open.filter((o) => hit(qOpen, o.orderNo, o.customer, o.article, o.part, o.color)).map((o) => (
                     <tr key={o.orderNo}>
                       <td><input type="checkbox" checked={!!picked[o.orderNo]} onChange={(e) => setPicked({ ...picked, [o.orderNo]: e.target.checked })} /></td>
                       <td><b>{o.orderNo}</b></td><td>{o.customer}</td><td>{o.article}</td><td>{o.part}</td><td>{o.color}</td>
@@ -178,22 +207,30 @@ export default function Planning() {
         ) : (
           <div>
             <div className="hint mb-2.5">
-              Upload a CSV with the columns <b>order_no</b> and <b>pairs</b>. Every row is checked against the saved orders. If any row fails, nothing is imported. Save Excel sheets as CSV first.
+              Download the Excel template (it lists every order with unplanned pairs), fill in the <b>pairs</b> column and upload it (.xlsx or .csv). Every row is checked against the saved orders, and the balance pairs are calculated after upload. If any row fails, nothing is imported.
             </div>
-            <input type="file" accept=".csv,text/csv" className="text-[13px]" onChange={onFile} />
+            <div className="mb-2.5 flex flex-wrap items-center gap-2.5">
+              <button className="btn btn-ghost" type="button" onClick={() => downloadTemplate(open)}>Download Excel template</button>
+              <input type="file" accept=".xlsx,.xls,.csv,text/csv" className="text-[13px]" onChange={onFile} />
+            </div>
             {bulk.length > 0 && (
-              <div className="scroll mt-2.5">
+              <div className="mt-2.5">
+                <div className="mb-2"><SearchBox value={qBulk} onChange={setQBulk} placeholder="Search uploaded rows" /></div>
+              <div className="scroll">
                 <table className="tbl">
-                  <thead><tr><th>Row</th><th>Order no</th><th>Pairs</th><th>Check</th></tr></thead>
+                  <thead><tr><th>Row</th><th>Order no</th><th>Pairs</th><th>Unplanned before</th><th>Balance pairs</th><th>Check</th></tr></thead>
                   <tbody>
-                    {bulk.map((r) => (
+                    {bulk.filter((r) => hit(qBulk, r.orderNo, r.pairs, r.error)).map((r) => (
                       <tr key={r.row}>
                         <td>{r.row}</td><td><b>{r.orderNo || '—'}</b></td><td>{r.pairs || '—'}</td>
+                        <td>{r.unplanned == null ? '—' : fmt(r.unplanned)}</td>
+                        <td><b>{r.balance == null ? '—' : fmt(r.balance)}</b></td>
                         <td>{r.error ? <Badge color="#D93B3B">{r.error}</Badge> : <Badge color={GREEN}>OK</Badge>}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+              </div>
               </div>
             )}
             <div className="mt-1.5">
@@ -241,7 +278,7 @@ export default function Planning() {
                 <div className="mb-1.5 text-[13px] font-bold">{c.id} · {c.batch}</div>
                 <table className="w-full border-collapse">
                   <tbody>
-                    {[['Customer', c.customer], ['Article', c.article], ['Color', c.color], ['Order no', c.orderNo], ['Part no', c.part], ['Pairs', PAIRS]].map(([k, v]) => (
+                    {[['Customer', c.customer], ['Article', c.article], ['Color', c.color], ['Order no', c.orderNo], ['Customer/Style no', c.part], ['Pairs', PAIRS]].map(([k, v]) => (
                       <tr key={k as string}>
                         <td className="w-2/5 border-b border-ft-line px-1 py-[3px] text-ft-muted">{k}</td>
                         <td className="border-b border-ft-line px-1 py-[3px]">{v}</td>
@@ -260,12 +297,15 @@ export default function Planning() {
       )}
 
       <div className="panel">
-        <h2>3 · Plan status by order</h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+          <h2 className="!mb-0">3 · Plan status by order</h2>
+          <SearchBox value={qStatus} onChange={setQStatus} placeholder="Search party or order" />
+        </div>
         <div className="scroll">
           <table className="tbl">
             <thead><tr>{['Party no', 'Order no', 'Order pairs', 'Planned pairs', 'Balance pairs', 'Status'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
             <tbody>
-              {(orders.data || []).map((o) => {
+              {(orders.data || []).filter((o) => hit(qStatus, o.party, o.orderNo, o.customer)).map((o) => {
                 const bal = o.total - o.planned;
                 const status = o.planned === 0 ? 'Not planned' : bal === 0 ? 'Fully planned' : 'Partly planned';
                 const col = o.planned === 0 ? GREY : bal === 0 ? GREEN : DCOL[1];
@@ -283,13 +323,16 @@ export default function Planning() {
       </div>
 
       <div className="panel">
-        <h2>4 · Plan batches</h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+          <h2 className="!mb-0">4 · Plan batches</h2>
+          <SearchBox value={qBatch} onChange={setQBatch} placeholder="Search batch or order" />
+        </div>
         <div className="hint mb-2">A batch can be deleted only while none of its job cards has been scanned.</div>
         <div className="scroll">
           <table className="tbl">
             <thead><tr>{['Batch', 'Orders', 'Job cards', 'Pairs', 'Status', 'Actions'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
             <tbody>
-              {(batches.data || []).map((b) => (
+              {(batches.data || []).filter((b) => hit(qBatch, b.batch, b.orders)).map((b) => (
                 <tr key={b.batch}>
                   <td><b>{b.batch}</b></td><td>{b.orders || '—'}</td><td>{b.cards}</td><td>{fmt(b.pairs)}</td>
                   <td><Badge color={b.started ? DCOL[1] : GREY}>{b.started ? 'In progress' : 'Not started'}</Badge></td>

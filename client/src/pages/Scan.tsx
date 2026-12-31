@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api, useFetch } from '../api';
+import { useAuth } from '../auth';
 import { Empty, notify, Seg, SegBtn, useConfirm } from '../components/ui';
 import { DCOL, DEPTS, fmt, labelOf, nextOf, PAIRS, timeOf } from '../lib/util';
 import type { Card, LogRow } from '../types';
 
 export default function Scan({ prefill }: { prefill: string }) {
-  const [dept, setDept] = useState(0);
+  const { canDept } = useAuth();
+  const allowed = DEPTS.map((_, i) => i).filter((i) => canDept(i + 1));
+  const [dept, setDept] = useState(allowed[0] ?? 0);
   const [act, setAct] = useState<'IN' | 'OUT'>('IN');
   const [jc, setJc] = useState(prefill);
   const [card, setCard] = useState<Card | null>(null);
@@ -16,7 +19,7 @@ export default function Scan({ prefill }: { prefill: string }) {
   const input = useRef<HTMLInputElement>(null);
 
   const log = useFetch<{ scannedPairs: number; rows: LogRow[] }>(
-    `/scan/log?dept=${dept + 1}&mode=${mode}&search=${encodeURIComponent(search)}`,
+    allowed.includes(dept) ? `/scan/log?dept=${dept + 1}&mode=${mode}&search=${encodeURIComponent(search)}` : null,
   );
   const name = DEPTS[dept];
 
@@ -41,11 +44,24 @@ export default function Scan({ prefill }: { prefill: string }) {
 
   useEffect(() => input.current?.focus(), []);
 
+  // Default action: IN, unless this job card is already IN at the selected department -> OUT.
+  const cardOpen = card?.open ?? 0;
+  useEffect(() => {
+    setAct(cardOpen === dept + 1 ? 'OUT' : 'IN');
+  }, [card?.id, cardOpen, dept]);
+
   async function onKey(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key !== 'Enter') return;
     e.preventDefault();
     try {
-      const r = await api.post<{ message: string }>('/scan', { cardNo: jc, dept: dept + 1, action: act });
+      // A scanner types and presses Enter faster than the lookup, so work out the default action here.
+      let action = act;
+      const id = jc.trim().toUpperCase();
+      if (card?.id !== id) {
+        const c = await api.get<Card>(`/jobcards/${encodeURIComponent(id)}`).catch(() => null);
+        action = c && c.open === dept + 1 ? 'OUT' : 'IN';
+      }
+      const r = await api.post<{ message: string }>('/scan', { cardNo: jc, dept: dept + 1, action });
       notify({ text: r.message, ok: true });
       setJc('');
       setStamp((s) => s + 1);
@@ -78,6 +94,8 @@ export default function Scan({ prefill }: { prefill: string }) {
         ? `${card.id} · ${card.batch} · currently ${labelOf(card)} · next step: ${nextOf(card)}`
         : '';
 
+  if (!allowed.length) return <div className="panel">Your role cannot scan any department. Ask an administrator.</div>;
+
   return (
     <div className="grid gap-3.5 min-[921px]:grid-cols-[1.25fr_1fr]">
       {dialog}
@@ -85,8 +103,8 @@ export default function Scan({ prefill }: { prefill: string }) {
         <h2>Job card scan</h2>
         <div className="mb-1.5 text-xs text-ft-muted">Department</div>
         <Seg>
-          {DEPTS.map((d, i) => (
-            <SegBtn key={d} on={dept === i} color={DCOL[i]} onClick={() => setDept(i)}>{d}</SegBtn>
+          {allowed.map((i) => (
+            <SegBtn key={DEPTS[i]} on={dept === i} color={DCOL[i]} onClick={() => setDept(i)}>{DEPTS[i]}</SegBtn>
           ))}
         </Seg>
         <div className="mb-1.5 text-xs text-ft-muted">Action</div>
@@ -106,7 +124,7 @@ export default function Scan({ prefill }: { prefill: string }) {
         </div>
 
         <div className="grid gap-3 sm:grid-cols-3">
-          {([['Customer', card?.customer], ['Style', card?.article], ['Part no', card?.part]] as const).map(([l, v]) => (
+          {([['Customer', card?.customer], ['Article', card?.article], ['Customer/Style no', card?.part]] as const).map(([l, v]) => (
             <div key={l} className="mb-3.5"><label className="lbl">{l}</label><input className="input" readOnly value={v || ''} /></div>
           ))}
         </div>
@@ -138,7 +156,7 @@ export default function Scan({ prefill }: { prefill: string }) {
               </label>
             ))}
           </div>
-          <input className="input-sm" type="search" placeholder="Search job card, batch, customer, part" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className="input-sm" type="search" placeholder="Search job card, batch, customer, style no" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
         <div className="hint mb-2">
           {fmt(log.data?.rows.length ?? 0)} job cards {mode === 'scanned' ? 'scanned' : 'not scanned'} at {name}
@@ -146,7 +164,7 @@ export default function Scan({ prefill }: { prefill: string }) {
         </div>
         <div className="scroll">
           <table className="tbl">
-            <thead><tr>{['Job card', 'Batch', 'Customer', 'Part no', `Status at ${name}`, 'Last scan'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
+            <thead><tr>{['Job card', 'Batch', 'Customer', 'Customer/Style no', `Status at ${name}`, 'Last scan'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
             <tbody>
               {(log.data?.rows || []).map((r) => (
                 <tr key={r.id} className="click" title="Click to load this job card" onClick={() => { setJc(r.id); input.current?.focus(); }}>

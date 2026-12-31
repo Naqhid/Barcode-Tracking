@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { api, useFetch } from '../api';
 import ExportMenu from '../components/ExportMenu';
-import { Badge, Empty, Field, notify, useConfirm } from '../components/ui';
+import { Badge, Combobox, Empty, Field, hit, notify, SearchBox, useConfirm } from '../components/ui';
 import { DCOL, fmt, GREEN, GREY, PAIRS } from '../lib/util';
-import type { Order, SizeRow } from '../types';
+import type { Order, SizeGroup } from '../types';
 
+interface Lookup { name: string; code: string }
 const EMPTY = { customer: '', orderNo: '', party: '', due: '', article: '', part: '', color: '' };
 const sizeText = (o: Order) =>
   Object.entries(o.sizes).filter(([, q]) => q > 0).map(([k, q]) => `${k}: ${fmt(q)}`).join(', ');
@@ -12,20 +13,42 @@ const errMsg = (e: unknown) => (e as Error).message;
 
 export default function Orders() {
   const orders = useFetch<Order[]>('/orders');
-  const sizes = useFetch<SizeRow[]>('/sizes');
+  const groups = useFetch<SizeGroup[]>('/size-groups');
+  const customers = useFetch<Lookup[]>('/florence/customers');
+  const styles = useFetch<Lookup[]>('/florence/styles');
+  const colors = useFetch<Lookup[]>('/florence/colors');
+  // keep an existing value (e.g. an older order) selectable even if it isn't in the florence list
+  const withCurrent = (list: Lookup[] | null, cur: string) => {
+    const names = (list || []).map((x) => x.name);
+    return cur && !names.includes(cur) ? [cur, ...names] : names;
+  };
+  const codeOf = (list: Lookup[] | null, name: string) => (list || []).find((x) => x.name === name)?.code || name;
+  /** Picking a customer or article fills Customer/Style no as "<customer code>-<style code>". It stays editable. */
+  function pick(k: 'customer' | 'article', v: string) {
+    const next = { ...form, [k]: v };
+    if (!locked && next.customer && next.article) {
+      next.part = `${codeOf(customers.data, next.customer)}-${codeOf(styles.data, next.article)}`.toUpperCase();
+    }
+    setForm(next);
+  }
   const { confirm, dialog } = useConfirm();
   const [form, setForm] = useState(EMPTY);
   const [qty, setQty] = useState<Record<number, number>>({});
-  const [newSize, setNewSize] = useState('');
+  const [groupId, setGroupId] = useState<number | null>(null);
   const [editing, setEditing] = useState<Order | null>(null);
+  const [search, setSearch] = useState('');
 
   const locked = !!editing && editing.planned > 0; // planned orders: only basic details editable
+  const list = groups.data || [];
+  const gid = groupId ?? list[0]?.id ?? null;
+  const group = list.find((g) => g.id === gid);
   const set = (k: keyof typeof EMPTY) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
   const total = Object.values(qty).reduce((a, b) => a + b, 0);
 
   const clear = () => {
     setForm(EMPTY);
     setQty({});
+    setGroupId(null);
     setEditing(null);
   };
 
@@ -33,22 +56,24 @@ export default function Orders() {
     setEditing(o);
     setForm({ customer: o.customer, orderNo: o.orderNo, party: o.party, due: o.due, article: o.article, part: o.part, color: o.color });
     setQty(Object.fromEntries(Object.entries(o.sizes).map(([k, q]) => [Number(k), q])));
+    setGroupId(o.sizeGroupId);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function save(e: FormEvent) {
     e.preventDefault();
     try {
+      const body = { ...form, sizeGroupId: gid, sizes: qty };
       if (editing) {
-        await api.put(`/orders/${encodeURIComponent(editing.orderNo)}`, { ...form, sizes: qty });
+        await api.put(`/orders/${encodeURIComponent(editing.orderNo)}`, body);
         notify({ text: `Order ${editing.orderNo} updated.`, ok: true });
       } else {
-        const r = await api.post<{ orderNo: string; customer: string; total: number }>('/orders', { ...form, sizes: qty });
+        const r = await api.post<{ orderNo: string; customer: string; total: number }>('/orders', body);
         notify({ text: `Order ${r.orderNo} saved for ${r.customer} · ${fmt(r.total)} pairs.`, ok: true });
       }
       clear();
       orders.reload();
-      sizes.reload();
+      groups.reload();
     } catch (err) {
       notify({ text: errMsg(err), ok: false });
     }
@@ -61,30 +86,7 @@ export default function Orders() {
       notify({ text: `Order ${o.orderNo} deleted.`, ok: true });
       if (editing?.orderNo === o.orderNo) clear();
       orders.reload();
-      sizes.reload();
-    } catch (err) {
-      notify({ text: errMsg(err), ok: false });
-    }
-  }
-
-  async function addSize() {
-    try {
-      await api.post('/sizes', { size: Number(newSize) });
-      notify({ text: `Size ${newSize} added to the master.`, ok: true });
-      setNewSize('');
-      sizes.reload();
-    } catch (err) {
-      notify({ text: errMsg(err), ok: false });
-    }
-  }
-
-  async function removeSize(s: number) {
-    if (!(await confirm(`Remove size ${s} from the size master?`))) return;
-    try {
-      await api.del(`/sizes/${s}`);
-      notify({ text: `Size ${s} removed.`, ok: true });
-      setQty(({ [s]: _, ...rest }) => rest);
-      sizes.reload();
+      groups.reload();
     } catch (err) {
       notify({ text: errMsg(err), ok: false });
     }
@@ -102,9 +104,13 @@ export default function Orders() {
     ['party', 'Party no', "Customer's party number"],
     ['due', 'Delivery date', '', 'date'],
     ['article', 'Article', 'e.g. Derby Classic'],
-    ['part', 'Style / part no', 'e.g. UP-1004'],
+    ['part', 'Customer/Style no', 'e.g. UP-1004'],
     ['color', 'Colour', 'e.g. Tan'],
   ];
+
+  const shown = (orders.data || []).filter((o) =>
+    hit(search, o.orderNo, o.customer, o.party, o.article, o.part, o.color, o.gender, o.sizeType));
+  const sizeLabel = (o: Order) => (o.gender ? `${o.gender} · ${o.sizeType}` : '—');
 
   return (
     <>
@@ -114,12 +120,20 @@ export default function Orders() {
           <h2>{editing ? `Edit order ${editing.orderNo}` : 'New customer order'}</h2>
           {locked && (
             <div className="mb-3 rounded-lg bg-[#FFF4E5] px-3 py-2 text-xs text-[#8A4B00]">
-              This order is already planned. Part no and sizes can't be changed.
+              This order is already planned. Customer/Style no, size group and sizes can't be changed.
             </div>
           )}
           <div className="grid gap-3 sm:grid-cols-2">
             {inputs.map(([k, label, ph, type]) => (
               <Field key={k} label={label}>
+                {k === 'customer' || k === 'article' || k === 'color' ? (
+                  <Combobox
+                    value={form[k]}
+                    onChange={(v) => (k === 'color' ? setForm({ ...form, color: v }) : pick(k, v))}
+                    options={withCurrent(k === 'customer' ? customers.data : k === 'article' ? styles.data : colors.data, form[k])}
+                    placeholder={`Select ${label.toLowerCase()}`}
+                  />
+                ) : (
                 <input
                   className="input"
                   type={type || 'text'}
@@ -128,6 +142,7 @@ export default function Orders() {
                   onChange={set(k)}
                   readOnly={!!editing && (k === 'orderNo' || (locked && k === 'part'))}
                 />
+                )}
               </Field>
             ))}
           </div>
@@ -138,18 +153,21 @@ export default function Orders() {
         </form>
 
         <div className="panel !mb-0">
-          <h2>Size master</h2>
-          <div className="mb-2.5 text-xs text-ft-muted">
-            Size-wise quantity (pairs). Enter the quantity for each size type from the size master.
-          </div>
-          <div className="mb-1.5 flex flex-wrap gap-2">
-            <input className="input-sm w-[140px]" type="number" min={1} max={99} placeholder="Size type" value={newSize} onChange={(e) => setNewSize(e.target.value)} />
-            <button className="btn btn-ghost" type="button" onClick={addSize}>Add size type</button>
-          </div>
-          <div className="hint">Sizes in this master appear in the order form. A size used by a saved order can't be removed.</div>
+          <h2>Size-wise quantity</h2>
+          <Field label="Gender · size type">
+            <select
+              className="input"
+              disabled={locked}
+              value={gid ?? ''}
+              onChange={(e) => { setGroupId(Number(e.target.value)); setQty({}); }}
+            >
+              {list.map((g) => <option key={g.id} value={g.id}>{g.gender} · {g.sizeType}</option>)}
+            </select>
+            {list.length === 0 && <div className="hint !text-ft-red">Add a size group in the Size Master page first.</div>}
+          </Field>
           <div className="my-2">
-            {(sizes.data || []).map(({ size, used }) => (
-              <div key={size} className="mb-2 grid max-w-[380px] grid-cols-[90px_1fr_30px] items-center gap-2.5">
+            {(group?.sizes || []).map(({ size }) => (
+              <div key={size} className="mb-2 grid max-w-[380px] grid-cols-[90px_1fr] items-center gap-2.5">
                 <label className="text-[13px] font-semibold" htmlFor={`sz${size}`}>Size {size}</label>
                 <input
                   id={`sz${size}`}
@@ -161,11 +179,6 @@ export default function Orders() {
                   value={qty[size] || 0}
                   onChange={(e) => setSizeQty(size, e.target.value)}
                 />
-                {used ? (
-                  <span className="text-xs text-ft-muted">in use</span>
-                ) : (
-                  <button type="button" aria-label={`Remove size ${size}`} className="cursor-pointer border-0 bg-transparent text-lg text-ft-red" onClick={() => removeSize(size)}>×</button>
-                )}
               </div>
             ))}
           </div>
@@ -179,33 +192,36 @@ export default function Orders() {
       <div className="panel">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
           <h2 className="!mb-0">Saved orders</h2>
-          <ExportMenu
-            title="Saved orders"
-            fileName="orders"
-            getData={() => ({
-              head: ['Order no', 'Customer', 'Party no', 'Article', 'Part no', 'Colour', 'Delivery date', 'Sizes', 'Total', 'Planned', 'Balance'],
-              rows: (orders.data || []).map((o) => [
-                o.orderNo, o.customer, o.party, o.article, o.part, o.color, o.due, sizeText(o), o.total, o.planned, o.total - o.planned,
-              ]),
-            })}
-          />
+          <div className="flex flex-wrap items-center gap-2.5">
+            <SearchBox value={search} onChange={setSearch} placeholder="Search orders" />
+            <ExportMenu
+              title="Saved orders"
+              fileName="orders"
+              getData={() => ({
+                head: ['Order no', 'Customer', 'Party no', 'Article', 'Customer/Style no', 'Colour', 'Delivery date', 'Gender · size type', 'Sizes', 'Total', 'Planned', 'Balance'],
+                rows: shown.map((o) => [
+                  o.orderNo, o.customer, o.party, o.article, o.part, o.color, o.due, sizeLabel(o), sizeText(o), o.total, o.planned, o.total - o.planned,
+                ]),
+              })}
+            />
+          </div>
         </div>
         <div className="scroll">
           <table className="tbl">
             <thead>
               <tr>
-                {['Order no', 'Customer', 'Party no', 'Article', 'Part no', 'Colour', 'Sizes', 'Total', 'Planned', 'Balance', 'Status', 'Actions'].map((h) => <th key={h}>{h}</th>)}
+                {['Order no', 'Customer', 'Party no', 'Article', 'Customer/Style no', 'Colour', 'Gender · size type', 'Sizes', 'Total', 'Planned', 'Balance', 'Status', 'Actions'].map((h) => <th key={h}>{h}</th>)}
               </tr>
             </thead>
             <tbody>
-              {(orders.data || []).map((o) => {
+              {shown.map((o) => {
                 const bal = o.total - o.planned;
                 const status = o.planned === 0 ? 'Not planned' : bal === 0 ? 'Fully planned' : 'Partly planned';
                 const col = o.planned === 0 ? GREY : bal === 0 ? GREEN : DCOL[1];
                 return (
                   <tr key={o.orderNo}>
                     <td><b>{o.orderNo}</b></td><td>{o.customer}</td><td>{o.party}</td><td>{o.article}</td><td>{o.part}</td>
-                    <td>{o.color}</td><td>{sizeText(o)}</td><td><b>{fmt(o.total)}</b></td><td>{fmt(o.planned)}</td>
+                    <td>{o.color}</td><td>{sizeLabel(o)}</td><td>{sizeText(o)}</td><td><b>{fmt(o.total)}</b></td><td>{fmt(o.planned)}</td>
                     <td><b>{fmt(bal)}</b></td><td><Badge color={col}>{status}</Badge></td>
                     <td className="whitespace-nowrap">
                       <button className="cursor-pointer border-0 bg-transparent px-1 text-ft-blue" onClick={() => startEdit(o)}>Edit</button>
@@ -221,7 +237,7 @@ export default function Orders() {
                   </tr>
                 );
               })}
-              {orders.data?.length === 0 && <Empty cols={12} text="No orders saved yet." />}
+              {orders.data && shown.length === 0 && <Empty cols={13} text={search ? 'No orders match the search.' : 'No orders saved yet.'} />}
             </tbody>
           </table>
         </div>

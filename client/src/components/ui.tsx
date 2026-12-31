@@ -40,6 +40,79 @@ export function useConfirm() {
   return { confirm, dialog };
 }
 
+/** True when the search text is empty or appears in any of the values. */
+export const hit = (q: string, ...vals: unknown[]) => {
+  const s = q.trim().toLowerCase();
+  return !s || vals.join(' ').toLowerCase().includes(s);
+};
+
+export function SearchBox({ value, onChange, placeholder = 'Search…' }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
+  return <input className="input-sm" type="search" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />;
+}
+
+/** Searchable dropdown: type to filter, pick one option. */
+export function Combobox({ value, onChange, options, placeholder, disabled }: {
+  value: string;
+  onChange: (v: string) => void;
+  options: string[];
+  placeholder?: string;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const list = options.filter((o) => hit(q, o)).slice(0, 100);
+  const close = () => {
+    setOpen(false);
+    setQ('');
+  };
+  return (
+    <div className="relative" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && close()}>
+      <input
+        className="input"
+        autoComplete="off"
+        disabled={disabled}
+        placeholder={placeholder}
+        value={open ? q : value}
+        onFocus={() => setOpen(true)}
+        onChange={(e) => {
+          setQ(e.target.value);
+          setOpen(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') close();
+          if (e.key === 'Enter' && open) {
+            e.preventDefault();
+            if (list[0]) {
+              onChange(list[0]);
+              close();
+            }
+          }
+        }}
+      />
+      {open && (
+        <ul className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-ft-line bg-white py-1 shadow-lg">
+          {list.map((o) => (
+            <li key={o}>
+              <button
+                type="button"
+                className="block w-full cursor-pointer border-0 bg-transparent px-3 py-2 text-left text-sm hover:bg-ft-bg"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  onChange(o);
+                  close();
+                }}
+              >
+                {o}
+              </button>
+            </li>
+          ))}
+          {list.length === 0 && <li className="px-3 py-2 text-sm text-ft-muted">No match</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="mb-3.5">

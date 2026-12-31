@@ -13,7 +13,7 @@ export default function JobCards({ onOpen }: { onOpen: (id: string) => void }) {
   return (
     <div className="panel">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
-        <input className="input-sm" type="search" placeholder="Search job card, batch, customer or part" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className="input-sm" type="search" placeholder="Search job card, batch, customer or style no" value={search} onChange={(e) => setSearch(e.target.value)} />
         <select className="input-sm" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="all">All status</option>
           <option value="planned">Planned</option>
@@ -26,7 +26,7 @@ export default function JobCards({ onOpen }: { onOpen: (id: string) => void }) {
           title="Job cards"
           fileName="job-cards"
           getData={() => ({
-            head: ['Job card', 'Batch', 'Customer', 'Style', 'Part no', 'Pairs', 'Location / status', 'Next step'],
+            head: ['Job card', 'Batch', 'Customer', 'Article', 'Customer/Style no', 'Pairs', 'Location / status', 'Next step'],
             rows: (data || []).map((c) => [c.id, c.batch, c.customer, c.article, c.part, PAIRS, labelOf(c), nextOf(c)]),
           })}
         />
@@ -34,7 +34,7 @@ export default function JobCards({ onOpen }: { onOpen: (id: string) => void }) {
       <div className="hint mb-2">Click a job card to open it in the scan form.</div>
       <div className="scroll">
         <table className="tbl">
-          <thead><tr>{['Job card', 'Batch', 'Customer', 'Style', 'Part no', 'Pairs', 'Location / status', 'Next step'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
+          <thead><tr>{['Job card', 'Batch', 'Customer', 'Article', 'Customer/Style no', 'Pairs', 'Location / status', 'Next step'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
           <tbody>
             {(data || []).map((c) => (
               <tr key={c.id} className="click" onClick={() => onOpen(c.id)}>

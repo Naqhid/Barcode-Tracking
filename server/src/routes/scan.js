@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
+import { canDept, need } from '../auth.js';
 import { asyncH, CARD_SELECT, cardDto, DEPTS, HttpError, PAIRS } from '../lib.js';
 
 const r = Router();
+const noDept = (d) => new HttpError(403, `Your role cannot scan ${DEPTS[d - 1]}.`);
 
 /* ---------- Job cards ---------- */
-r.get('/jobcards', asyncH(async (req, res) => {
+r.get('/jobcards', need('jobs', 'scan', 'planning'), asyncH(async (req, res) => {
   const q = String(req.query.search || '').trim();
   const status = String(req.query.status || 'all');
   const limit = Math.min(Number(req.query.limit) || 1000, 10000);
@@ -24,7 +26,7 @@ r.get('/jobcards', asyncH(async (req, res) => {
   res.json(rows.map(cardDto));
 }));
 
-r.get('/jobcards/:cardNo', asyncH(async (req, res) => {
+r.get('/jobcards/:cardNo', need('jobs', 'scan', 'planning'), asyncH(async (req, res) => {
   const [rows] = await pool.query(`${CARD_SELECT} WHERE j.card_no = ?`, [req.params.cardNo.toUpperCase()]);
   if (!rows.length) throw new HttpError(404, 'Job card not found.');
   res.json(cardDto(rows[0]));
@@ -33,12 +35,13 @@ r.get('/jobcards/:cardNo', asyncH(async (req, res) => {
 /* ---------- Scan ----------
    IN  to process d : card must have completed process d-1 (OUT) and must not be IN anywhere.
    OUT from process d: card must currently be IN at process d. */
-r.post('/scan', asyncH(async (req, res) => {
+r.post('/scan', need('scan'), asyncH(async (req, res) => {
   const cardNo = String(req.body.cardNo || '').trim().toUpperCase();
   const d = Number(req.body.dept);
   const act = req.body.action;
   if (!cardNo) throw new HttpError(400, 'Scan or type a job card number first.');
   if (![1, 2, 3, 4].includes(d) || !['IN', 'OUT'].includes(act)) throw new HttpError(400, 'Invalid department or action.');
+  if (!canDept(req.user, d)) throw noDept(d);
   const name = DEPTS[d - 1];
 
   const conn = await pool.getConnection();
@@ -77,7 +80,7 @@ r.post('/scan', asyncH(async (req, res) => {
 }));
 
 /* ---------- Undo the most recent scan of a job card ---------- */
-r.post('/scan/undo', asyncH(async (req, res) => {
+r.post('/scan/undo', need('scan'), asyncH(async (req, res) => {
   const cardNo = String(req.body.cardNo || '').trim().toUpperCase();
   if (!cardNo) throw new HttpError(400, 'Enter a job card number first.');
   const conn = await pool.getConnection();
@@ -88,6 +91,7 @@ r.post('/scan/undo', asyncH(async (req, res) => {
     const [logs] = await conn.query('SELECT id, dept, action FROM scan_logs WHERE job_card_id = ? ORDER BY id DESC LIMIT 1', [rows[0].id]);
     if (!logs.length) throw new HttpError(400, `${cardNo} has no scans to undo.`);
     const { id, dept, action } = logs[0];
+    if (!canDept(req.user, dept)) throw noDept(dept);
     // IN at d  -> back to "completed d-1, not IN". OUT at d -> back to "IN at d".
     if (action === 'IN') await conn.query('UPDATE job_cards SET open_dept = 0 WHERE id = ?', [rows[0].id]);
     else await conn.query('UPDATE job_cards SET done_depts = ?, open_dept = ? WHERE id = ?', [dept - 1, dept, rows[0].id]);
@@ -103,9 +107,10 @@ r.post('/scan/undo', asyncH(async (req, res) => {
 }));
 
 /* ---------- Scan log (scanned / not scanned at a department) ---------- */
-r.get('/scan/log', asyncH(async (req, res) => {
+r.get('/scan/log', need('scan'), asyncH(async (req, res) => {
   const d = Number(req.query.dept);
   if (![1, 2, 3, 4].includes(d)) throw new HttpError(400, 'Invalid department.');
+  if (!canDept(req.user, d)) throw noDept(d);
   const scanned = req.query.mode !== 'notscanned';
   const q = String(req.query.search || '').trim();
   const cond = '(j.done_depts >= ? OR j.open_dept = ?)';

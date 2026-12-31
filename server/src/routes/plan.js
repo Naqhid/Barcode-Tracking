@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
+import { need } from '../auth.js';
 import { asyncH, HttpError, loadOrders, PAIRS } from '../lib.js';
 
 const r = Router();
+r.use(need('planning'));
 
 /** List plan batches. A batch is "started" once any of its job cards has been scanned. */
 r.get('/batches', asyncH(async (req, res) => {
@@ -64,15 +66,17 @@ r.post('/', asyncH(async (req, res) => {
     const qty = Number(raw);
     const o = byNo.get(orderNo);
     let error = '';
+    const left = o ? o.total - o.planned - (used[orderNo] || 0) : null; // unplanned before this row
     if (!o) error = 'Order not found in saved orders';
     else if (!Number.isInteger(qty) || qty <= 0) error = 'Pairs must be a positive whole number';
     else if (qty % PAIRS) error = `Pairs must be a multiple of ${PAIRS}`;
-    else {
-      const left = o.total - o.planned - (used[orderNo] || 0);
-      if (qty > left) error = `Exceeds unplanned quantity (${left} left)`;
-    }
+    else if (qty > left) error = `Exceeds unplanned quantity (${left} left)`;
     if (!error) used[orderNo] = (used[orderNo] || 0) + qty;
-    return { row: x.row ?? i + 1, orderNo, pairs: raw, qty, error, orderId: o?.id };
+    // balance = unplanned pairs left for the order after this row is planned
+    return {
+      row: x.row ?? i + 1, orderNo, pairs: raw, qty, error, orderId: o?.id,
+      unplanned: left, balance: o ? (error ? left : left - qty) : null,
+    };
   });
 
   const ok = checked.length > 0 && checked.every((c) => !c.error);
