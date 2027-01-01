@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { api, useFetch } from '../api';
-import { Empty, Field, hit, notify, SearchBox, useConfirm } from '../components/ui';
+import { Empty, Field, hit, notify, SearchBox, SortTh, useConfirm, useSort } from '../components/ui';
 import type { SizeGroup } from '../types';
 
-export const GENDERS = ['Men', 'Women', 'Boys', 'Girls', 'Kids', 'Unisex'];
+export const GENDERS = ['Men', 'Women', 'Kids'];
 const errMsg = (e: unknown) => (e as Error).message;
 
 /** "1,2,3" or "6-11" or a mix -> [1,2,3] / [6..11] */
@@ -71,7 +71,10 @@ export default function SizeMaster() {
     }
   }
 
-  const rows = (groups.data || []).filter((g) => hit(search, g.gender, g.sizeType, g.sizes.map((s) => s.size)));
+  const { rows, sort } = useSort(
+    (groups.data || []).filter((g) => hit(search, g.gender, g.sizeType, g.sizes.map((s) => s.size))),
+    (g, k) => (k === 'sizes' ? g.sizes[0]?.size : k === 'orders' ? g.orders : k === 'gender' ? g.gender : g.sizeType),
+  );
 
   return (
     <>
@@ -102,7 +105,16 @@ export default function SizeMaster() {
         <div className="hint mb-2">Orders pick a gender and size type, then enter quantities for its sizes. A size used by a saved order can't be removed.</div>
         <div className="scroll">
           <table className="tbl">
-            <thead><tr>{['Gender', 'Size type', 'Sizes', 'Add size', 'Orders', 'Actions'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
+            <thead>
+              <tr>
+                <SortTh sort={sort} k="gender">Gender</SortTh>
+                <SortTh sort={sort} k="sizeType">Size type</SortTh>
+                <SortTh sort={sort} k="sizes">Sizes</SortTh>
+                <th>Add size</th>
+                <SortTh sort={sort} k="orders">Orders</SortTh>
+                <th>Actions</th>
+              </tr>
+            </thead>
             <tbody>
               {rows.map((g) => (
                 <tr key={g.id}>

@@ -25,7 +25,7 @@ export async function migrate() {
   // carry the old flat size master into a default group
   const [[g]] = await pool.query('SELECT COUNT(*) n FROM size_groups');
   if (!g.n) {
-    const [ins] = await pool.query("INSERT INTO size_groups (gender, size_type) VALUES ('Unisex', 'Standard')");
+    const [ins] = await pool.query("INSERT INTO size_groups (gender, size_type) VALUES ('Men', 'UK')");
     await pool.query('INSERT IGNORE INTO size_group_sizes (group_id, size_no) SELECT ?, size_no FROM size_master', [ins.insertId]);
   }
   const [[first]] = await pool.query('SELECT id FROM size_groups ORDER BY id LIMIT 1');

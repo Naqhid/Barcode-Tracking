@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import toast from 'react-hot-toast';
 import type { Card } from '../types';
 import { colorOf, labelOf } from '../lib/util';
@@ -45,6 +45,48 @@ export const hit = (q: string, ...vals: unknown[]) => {
   const s = q.trim().toLowerCase();
   return !s || vals.join(' ').toLowerCase().includes(s);
 };
+
+/* ---------- Column sorting ---------- */
+export interface Sort {
+  key: string | null;
+  dir: 1 | -1;
+  toggle: (key: string) => void;
+  reset: () => void;
+}
+
+const cmp = (a: unknown, b: unknown) => {
+  const an = a == null || a === '';
+  const bn = b == null || b === '';
+  if (an || bn) return an === bn ? 0 : an ? 1 : -1; // blanks last
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+};
+
+/** Click a header to sort ascending, again for descending, a third time to clear. `get` returns the sort value of a column. */
+export function useSort<T>(rows: T[], get: (row: T, key: string) => unknown): { rows: T[]; sort: Sort } {
+  const [s, setS] = useState<{ key: string | null; dir: 1 | -1 }>({ key: null, dir: 1 });
+  const toggle = (key: string) =>
+    setS((p) => (p.key !== key ? { key, dir: 1 } : p.dir === 1 ? { key, dir: -1 } : { key: null, dir: 1 }));
+  const sorted = useMemo(() => {
+    const k = s.key;
+    return k ? [...rows].sort((a, b) => cmp(get(a, k), get(b, k)) * s.dir) : rows;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, s]);
+  return { rows: sorted, sort: { ...s, toggle, reset: () => setS({ key: null, dir: 1 }) } };
+}
+
+/** Table header cell with a sort icon. `k` is the key passed to the useSort getter. */
+export function SortTh({ sort, k, children, className }: { sort: Sort; k: string; children: ReactNode; className?: string }) {
+  const on = sort.key === k;
+  return (
+    <th className={className} aria-sort={on ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+      <button type="button" className="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 font-[inherit] uppercase tracking-[inherit] text-inherit" onClick={() => sort.toggle(k)}>
+        {children}
+        <span className={on ? 'text-ft-blue' : 'opacity-40'} aria-hidden>{on ? (sort.dir === 1 ? '▲' : '▼') : '⇅'}</span>
+      </button>
+    </th>
+  );
+}
 
 export function SearchBox({ value, onChange, placeholder = 'Search…' }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
   return <input className="input-sm" type="search" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />;

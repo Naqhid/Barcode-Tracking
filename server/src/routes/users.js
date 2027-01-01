@@ -27,7 +27,7 @@ adminRouter.get('/roles', asyncH(async (req, res) => {
     'SELECT r.*, (SELECT COUNT(*) FROM users u WHERE u.role_id = r.id) AS users FROM roles r ORDER BY r.is_admin DESC, r.name');
   res.json(rows.map((r) => {
     const d = userDto({ ...r, username: '', full_name: '', role: r.name });
-    return { id: r.id, name: r.name, isAdmin: d.isAdmin, pages: d.pages, depts: d.depts, users: Number(r.users) };
+    return { id: r.id, name: r.name, isAdmin: d.isAdmin, pages: d.pages, depts: d.depts, lines: d.lines, users: Number(r.users) };
   }));
 }));
 
@@ -36,13 +36,16 @@ function readRole(b) {
   if (!name) throw new HttpError(400, 'Enter the role name.');
   const pages = [...new Set((Array.isArray(b.pages) ? b.pages : []).filter((p) => PAGES.includes(p)))];
   const depts = [...new Set((Array.isArray(b.depts) ? b.depts : []).map(Number).filter((d) => ALL_DEPTS.includes(d)))];
-  return { name, pages, depts };
+  const lines = depts.includes(3)
+    ? [...new Set((Array.isArray(b.lines) ? b.lines : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+    : [];
+  return { name, pages, depts, lines };
 }
 
 adminRouter.post('/roles', asyncH(async (req, res) => {
   const r = readRole(req.body);
-  const [ins] = await pool.query('INSERT INTO roles (name, is_admin, pages, depts) VALUES (?,0,?,?)',
-    [r.name, JSON.stringify(r.pages), JSON.stringify(r.depts)]);
+  const [ins] = await pool.query('INSERT INTO roles (name, is_admin, pages, depts, line_ids) VALUES (?,0,?,?,?)',
+    [r.name, JSON.stringify(r.pages), JSON.stringify(r.depts), JSON.stringify(r.lines)]);
   res.status(201).json({ id: ins.insertId });
 }));
 
@@ -51,8 +54,8 @@ adminRouter.put('/roles/:id', asyncH(async (req, res) => {
   if (!cur) throw new HttpError(404, 'Role not found.');
   if (cur.is_admin) throw new HttpError(400, 'The Admin role always has full access and cannot be edited.');
   const r = readRole(req.body);
-  await pool.query('UPDATE roles SET name = ?, pages = ?, depts = ? WHERE id = ?',
-    [r.name, JSON.stringify(r.pages), JSON.stringify(r.depts), req.params.id]);
+  await pool.query('UPDATE roles SET name = ?, pages = ?, depts = ?, line_ids = ? WHERE id = ?',
+    [r.name, JSON.stringify(r.pages), JSON.stringify(r.depts), JSON.stringify(r.lines), req.params.id]);
   res.json({ ok: true });
 }));
 

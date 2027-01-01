@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { pool } from '../db.js';
+import { florence, pool } from '../db.js';
 import { need } from '../auth.js';
 import { asyncH, CARD_SELECT, cardDto, DEPTS, loadOrders, PAIRS } from '../lib.js';
 
@@ -74,8 +74,45 @@ r.get('/reports/summary', rep, asyncH(async (req, res) => {
   }));
 }));
 
-/** Detailed report: the same figures as the summary report, one row per job card (line). */
+/** Detailed report: the summary report split by line (the line that took the card at Closing Line IN). */
 r.get('/reports/detailed', rep, asyncH(async (req, res) => {
+  const orders = await loadOrders(pool);
+  const [groups] = await pool.query(
+    'SELECT order_id, line_id, done_depts AS d, open_dept AS o, COUNT(*) AS n FROM job_cards GROUP BY order_id, line_id, done_depts, open_dept');
+  const [lines] = await florence.query('SELECT id, name FROM work_centres');
+  const lineName = new Map(lines.map((l) => [l.id, l.name]));
+
+  // One row per order + line. Every order is listed: pairs not yet on a line (including
+  // unplanned pairs) sit in the "Not assigned" row, so totals match the summary report.
+  const keys = [];
+  for (const o of orders) {
+    const mine = groups.filter((g) => g.order_id === o.id);
+    const lineIds = [...new Set(mine.filter((g) => g.line_id != null).map((g) => g.line_id))];
+    for (const lineId of lineIds) keys.push({ order: o, lineId, mine: mine.filter((g) => g.line_id === lineId) });
+    const assigned = mine.filter((g) => g.line_id != null).reduce((a, g) => a + g.n, 0) * PAIRS;
+    if (o.total - assigned > 0) {
+      keys.push({ order: o, lineId: null, mine: mine.filter((g) => g.line_id == null), planned: o.total - assigned });
+    }
+  }
+  const rows = keys.map(({ order: o, lineId, mine, planned }) => {
+    const stages = [1, 2, 3, 4].map((d) => {
+      const inQ = mine.filter((g) => g.d >= d || g.o === d).reduce((a, g) => a + g.n, 0) * PAIRS;
+      const outQ = mine.filter((g) => g.d >= d).reduce((a, g) => a + g.n, 0) * PAIRS;
+      return { in: inQ, out: outQ, wip: inQ - outQ };
+    });
+    return {
+      line: lineId == null ? 'Not assigned' : lineName.get(lineId) || `Line ${lineId}`,
+      customer: o.customer, article: o.article, part: o.part, party: o.party,
+      planned: planned ?? mine.reduce((a, g) => a + g.n, 0) * PAIRS,
+      stages,
+    };
+  });
+  rows.sort((a, b) => a.line.localeCompare(b.line, undefined, { numeric: true }) || a.part.localeCompare(b.part));
+  res.json(rows);
+}));
+
+/** Job card tracking report: the same figures, one row per job card. */
+r.get('/reports/jobcards', rep, asyncH(async (req, res) => {
   const [rows] = await pool.query(`${CARD_SELECT} ORDER BY j.id`);
   res.json(rows.map((x) => ({
     card: x.card_no,

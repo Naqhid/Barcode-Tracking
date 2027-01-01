@@ -54,7 +54,7 @@ const list = (v) => {
 
 export const SELECT_USER = `
   SELECT u.id, u.username, u.full_name, u.active, u.role_id,
-         r.name AS role, r.is_admin, r.pages, r.depts
+         r.name AS role, r.is_admin, r.pages, r.depts, r.line_ids
   FROM users u JOIN roles r ON r.id = u.role_id`;
 
 export function userDto(r) {
@@ -67,6 +67,8 @@ export function userDto(r) {
     isAdmin,
     pages: isAdmin ? PAGES : list(r.pages).filter((p) => PAGES.includes(p)),
     depts: isAdmin ? ALL_DEPTS : list(r.depts).map(Number).filter((d) => ALL_DEPTS.includes(d)),
+    // Closing Line ids (florence work_centres). Empty = every line.
+    lines: isAdmin ? [] : list(r.line_ids).map(Number).filter((n) => Number.isInteger(n) && n > 0),
   };
 }
 
@@ -87,3 +89,4 @@ export const need = (...pages) => (req, res, next) =>
     : next(new HttpError(403, 'Your role does not have access to this.'));
 
 export const canDept = (user, d) => user.isAdmin || user.depts.includes(d);
+export const canLine = (user, id) => user.isAdmin || !user.lines.length || user.lines.includes(id);

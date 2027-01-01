@@ -1,6 +1,6 @@
 import { useState, type ChangeEvent } from 'react';
 import { api, useFetch } from '../api';
-import { Badge, Empty, hit, notify, SearchBox, Tabs, useConfirm } from '../components/ui';
+import { Badge, Empty, hit, notify, SearchBox, SortTh, Tabs, useConfirm, useSort } from '../components/ui';
 import { Code39 } from '../lib/barcode';
 import { DCOL, DEPTS, fmt, GREEN, GREY, PAIRS } from '../lib/util';
 import type { Card, Order, PlanResult, PlanRow } from '../types';
@@ -132,6 +132,18 @@ export default function Planning() {
     }
   }
 
+  const statusOf = (o: Order) => (o.planned === 0 ? 0 : o.total - o.planned === 0 ? 2 : 1);
+  const openS = useSort(
+    open.filter((o) => hit(qOpen, o.orderNo, o.customer, o.article, o.part, o.color)),
+    (o, k) => (k === 'total' ? o.total : k === 'unplanned' ? o.total - o.planned : k === 'plan' ? Number(qty[o.orderNo] ?? o.total - o.planned) : o[k as keyof Order]),
+  );
+  const bulkS = useSort(bulk.filter((r) => hit(qBulk, r.orderNo, r.pairs, r.error)), (r, k) => (k === 'check' ? r.error : r[k as keyof PlanRow]));
+  const statusS = useSort(
+    (orders.data || []).filter((o) => hit(qStatus, o.party, o.orderNo, o.customer)),
+    (o, k) => (k === 'total' ? o.total : k === 'planned' ? o.planned : k === 'balance' ? o.total - o.planned : k === 'status' ? statusOf(o) : o[k as keyof Order]),
+  );
+  const batchS = useSort((batches.data || []).filter((b) => hit(qBatch, b.batch, b.orders)), (b, k) => (k === 'started' ? Number(b.started) : b[k as keyof BatchRow]));
+
   /* job card workflow */
   const [dept, setDept] = useState(0);
   const [sheet, setSheet] = useState<Card[] | null>(null);
@@ -177,11 +189,13 @@ export default function Planning() {
                     <th className="w-9">
                       <input type="checkbox" onChange={(e) => setPicked(Object.fromEntries(open.map((o) => [o.orderNo, e.target.checked])))} />
                     </th>
-                    {['Order no', 'Customer', 'Article', 'Customer/Style no', 'Colour', 'Order total', 'Unplanned', 'Plan pairs'].map((h) => <th key={h}>{h}</th>)}
+                    {([['orderNo', 'Order no'], ['customer', 'Customer'], ['article', 'Article'], ['part', 'Customer/Style no'], ['color', 'Colour'], ['total', 'Order total'], ['unplanned', 'Unplanned'], ['plan', 'Plan pairs']] as const).map(([k, h]) => (
+                      <SortTh key={k} sort={openS.sort} k={k}>{h}</SortTh>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {open.filter((o) => hit(qOpen, o.orderNo, o.customer, o.article, o.part, o.color)).map((o) => (
+                  {openS.rows.map((o) => (
                     <tr key={o.orderNo}>
                       <td><input type="checkbox" checked={!!picked[o.orderNo]} onChange={(e) => setPicked({ ...picked, [o.orderNo]: e.target.checked })} /></td>
                       <td><b>{o.orderNo}</b></td><td>{o.customer}</td><td>{o.article}</td><td>{o.part}</td><td>{o.color}</td>
@@ -218,9 +232,15 @@ export default function Planning() {
                 <div className="mb-2"><SearchBox value={qBulk} onChange={setQBulk} placeholder="Search uploaded rows" /></div>
               <div className="scroll">
                 <table className="tbl">
-                  <thead><tr><th>Row</th><th>Order no</th><th>Pairs</th><th>Unplanned before</th><th>Balance pairs</th><th>Check</th></tr></thead>
+                  <thead>
+                    <tr>
+                      {([['row', 'Row'], ['orderNo', 'Order no'], ['pairs', 'Pairs'], ['unplanned', 'Unplanned before'], ['balance', 'Balance pairs'], ['check', 'Check']] as const).map(([k, h]) => (
+                        <SortTh key={k} sort={bulkS.sort} k={k}>{h}</SortTh>
+                      ))}
+                    </tr>
+                  </thead>
                   <tbody>
-                    {bulk.filter((r) => hit(qBulk, r.orderNo, r.pairs, r.error)).map((r) => (
+                    {bulkS.rows.map((r) => (
                       <tr key={r.row}>
                         <td>{r.row}</td><td><b>{r.orderNo || '—'}</b></td><td>{r.pairs || '—'}</td>
                         <td>{r.unplanned == null ? '—' : fmt(r.unplanned)}</td>
@@ -303,9 +323,15 @@ export default function Planning() {
         </div>
         <div className="scroll">
           <table className="tbl">
-            <thead><tr>{['Party no', 'Order no', 'Order pairs', 'Planned pairs', 'Balance pairs', 'Status'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
+<thead>
+              <tr>
+                {([['party', 'Party no'], ['orderNo', 'Order no'], ['total', 'Order pairs'], ['planned', 'Planned pairs'], ['balance', 'Balance pairs'], ['status', 'Status']] as const).map(([k, h]) => (
+                  <SortTh key={k} sort={statusS.sort} k={k}>{h}</SortTh>
+                ))}
+              </tr>
+            </thead>
             <tbody>
-              {(orders.data || []).filter((o) => hit(qStatus, o.party, o.orderNo, o.customer)).map((o) => {
+              {statusS.rows.map((o) => {
                 const bal = o.total - o.planned;
                 const status = o.planned === 0 ? 'Not planned' : bal === 0 ? 'Fully planned' : 'Partly planned';
                 const col = o.planned === 0 ? GREY : bal === 0 ? GREEN : DCOL[1];
@@ -330,9 +356,16 @@ export default function Planning() {
         <div className="hint mb-2">A batch can be deleted only while none of its job cards has been scanned.</div>
         <div className="scroll">
           <table className="tbl">
-            <thead><tr>{['Batch', 'Orders', 'Job cards', 'Pairs', 'Status', 'Actions'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
+<thead>
+              <tr>
+                {([['batch', 'Batch'], ['orders', 'Orders'], ['cards', 'Job cards'], ['pairs', 'Pairs'], ['started', 'Status']] as const).map(([k, h]) => (
+                  <SortTh key={k} sort={batchS.sort} k={k}>{h}</SortTh>
+                ))}
+                <th>Actions</th>
+              </tr>
+            </thead>
             <tbody>
-              {(batches.data || []).filter((b) => hit(qBatch, b.batch, b.orders)).map((b) => (
+              {batchS.rows.map((b) => (
                 <tr key={b.batch}>
                   <td><b>{b.batch}</b></td><td>{b.orders || '—'}</td><td>{b.cards}</td><td>{fmt(b.pairs)}</td>
                   <td><Badge color={b.started ? DCOL[1] : GREY}>{b.started ? 'In progress' : 'Not started'}</Badge></td>

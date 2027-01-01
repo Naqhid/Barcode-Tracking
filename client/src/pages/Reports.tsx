@@ -1,14 +1,15 @@
 import { useState, type ReactNode } from 'react';
 import { useFetch } from '../api';
-import { Badge, CardBadge, Empty, hit, SearchBox, Tabs } from '../components/ui';
+import { Badge, CardBadge, Empty, hit, SearchBox, SortTh, Tabs, useSort } from '../components/ui';
 import ExportMenu from '../components/ExportMenu';
 import { DCOL, fmt, nextOf, PAIRS } from '../lib/util';
 import type { Card } from '../types';
 
-type Rep = 'summary' | 'detailed' | 'dept' | 'wip';
+type Rep = 'summary' | 'detailed' | 'jobcards' | 'dept' | 'wip';
 const TITLES: Record<Rep, string> = {
   summary: 'Summary report',
   detailed: 'Detailed report',
+  jobcards: 'Job card tracking report',
   dept: 'Department output',
   wip: 'WIP & arrears',
 };
@@ -29,6 +30,12 @@ interface Model {
 interface Stage { in: number; out: number; wip: number }
 
 const csvOf = (c: Cell) => (typeof c === 'object' ? c.csv : c);
+/** Sort value of a cell: formatted numbers ("1,234", "85%") sort as numbers. */
+const sortVal = (c: Cell | undefined) => {
+  const v = c === undefined ? '' : csvOf(c);
+  if (typeof v === 'string' && /^-?[\d,]+(\.\d+)?%?$/.test(v)) return Number(v.replace(/[,%]/g, ''));
+  return v;
+};
 const S = ({ l, v, suffix }: { l: string; v: ReactNode; suffix?: string }) => (
   <span>{l} <b className="text-[15px] text-ft-text">{v}</b>{suffix}</span>
 );
@@ -81,6 +88,23 @@ export default function Reports() {
       };
     }
     if (rep === 'detailed') {
+      const rows = (data as { line: string; customer: string; article: string; part: string; party: string; planned: number; stages: Stage[] }[]).map((r) => ({
+        cells: [
+          { csv: r.line, node: <b>{r.line}</b> }, r.customer, r.article, r.part, { csv: r.party, node: <b>{r.party}</b> },
+          ...[r.planned, ...stageNums(r.stages)].map(fmt),
+        ],
+        nums: [r.planned, ...stageNums(r.stages)],
+      }));
+      return {
+        rows,
+        head: ['Line', 'Customer', 'Article', 'Customer/Style no', 'Party No', 'Planned Qty', ...STAGE_HEAD],
+        lead: 5,
+        empty: 'No job cards planned yet.',
+        totals: true,
+        summary: (v) => stageSummary(v, 1),
+      };
+    }
+    if (rep === 'jobcards') {
       const rows = (data as { card: string; batch: string; customer: string; article: string; part: string; party: string; pairs: number; stages: Stage[] }[]).map((r) => ({
         cells: [
           { csv: r.card, node: <b>{r.card}</b> }, r.batch, r.customer, r.article, r.part, r.party,
@@ -132,18 +156,22 @@ export default function Reports() {
   }
 
   const m = build();
-  const rows = m ? m.rows.filter((r) => hit(search, ...r.cells.map(csvOf))) : [];
+  const { rows, sort } = useSort(
+    m ? m.rows.filter((r) => hit(search, ...r.cells.map(csvOf))) : [],
+    (r, k) => sortVal(r.cells[Number(k)]),
+  );
 
   const changeRep = (r: Rep) => {
     setRep(r);
     setSearch('');
+    sort.reset();
   };
 
   return (
     <div className="panel">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
         <Tabs<Rep>
-          items={[['summary', 'Summary report'], ['detailed', 'Detailed report'], ['dept', 'Department output'], ['wip', 'WIP & arrears']]}
+          items={[['summary', 'Summary report'], ['detailed', 'Detailed report'], ['jobcards', 'Job card tracking report'], ['dept', 'Department output'], ['wip', 'WIP & arrears']]}
           value={rep}
           onChange={changeRep}
         />
@@ -168,7 +196,7 @@ export default function Reports() {
           <div className="mb-3 flex flex-wrap gap-[18px] text-[13px] text-ft-muted">{m.summary(rows)}</div>
           <div className="scroll">
             <table className="tbl">
-              <thead><tr>{m.head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
+              <thead><tr>{m.head.map((h, i) => <SortTh key={h} sort={sort} k={String(i)}>{h}</SortTh>)}</tr></thead>
               <tbody>
                 {rows.map((r, i) => (
                   <tr key={i}>{r.cells.map((c, j) => <td key={j}>{typeof c === 'object' ? c.node : c}</td>)}</tr>

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api, useFetch } from '../api';
 import ExportMenu from '../components/ExportMenu';
-import { Badge, Combobox, Empty, Field, hit, notify, SearchBox, useConfirm } from '../components/ui';
+import { Badge, Combobox, Empty, Field, hit, notify, SearchBox, SortTh, useConfirm, useSort } from '../components/ui';
 import { DCOL, fmt, GREEN, GREY, PAIRS } from '../lib/util';
 import type { Order, SizeGroup } from '../types';
 
@@ -94,7 +94,7 @@ export default function Orders() {
 
   function setSizeQty(s: number, v: string) {
     const q = Number(v.trim() || 0);
-    if (!Number.isInteger(q) || q < 0) return notify({ text: `Size ${s}: enter whole numbers, zero or more.`, ok: false });
+    if (!Number.isInteger(q) || q < 0) return notify({ text: `${group?.sizeType || ''} ${s}: enter whole numbers, zero or more.`.trim(), ok: false });
     setQty(({ [s]: _, ...rest }) => (q === 0 ? rest : { ...rest, [s]: q }));
   }
 
@@ -108,9 +108,26 @@ export default function Orders() {
     ['color', 'Colour', 'e.g. Tan'],
   ];
 
-  const shown = (orders.data || []).filter((o) =>
-    hit(search, o.orderNo, o.customer, o.party, o.article, o.part, o.color, o.gender, o.sizeType));
   const sizeLabel = (o: Order) => (o.gender ? `${o.gender} · ${o.sizeType}` : '—');
+  const { rows: shown, sort } = useSort(
+    (orders.data || []).filter((o) => hit(search, o.orderNo, o.customer, o.party, o.article, o.part, o.color, o.gender, o.sizeType)),
+    (o, k) => {
+      switch (k) {
+        case 'orderNo': return o.orderNo;
+        case 'customer': return o.customer;
+        case 'party': return o.party;
+        case 'article': return o.article;
+        case 'part': return o.part;
+        case 'color': return o.color;
+        case 'type': return sizeLabel(o);
+        case 'sizes': return sizeText(o);
+        case 'total': return o.total;
+        case 'planned': return o.planned;
+        case 'balance': return o.total - o.planned;
+        default: return o.planned === 0 ? 0 : o.total - o.planned === 0 ? 2 : 1; // status
+      }
+    },
+  );
 
   return (
     <>
@@ -120,7 +137,7 @@ export default function Orders() {
           <h2>{editing ? `Edit order ${editing.orderNo}` : 'New customer order'}</h2>
           {locked && (
             <div className="mb-3 rounded-lg bg-[#FFF4E5] px-3 py-2 text-xs text-[#8A4B00]">
-              This order is already planned. Customer/Style no, size group and sizes can't be changed.
+              This order is already planned. Customer/Style no, gender, type and quantities can't be changed.
             </div>
           )}
           <div className="grid gap-3 sm:grid-cols-2">
@@ -153,8 +170,8 @@ export default function Orders() {
         </form>
 
         <div className="panel !mb-0">
-          <h2>Size-wise quantity</h2>
-          <Field label="Gender · size type">
+          <h2>Quantity</h2>
+          <Field label="Gender · type">
             <select
               className="input"
               disabled={locked}
@@ -163,12 +180,12 @@ export default function Orders() {
             >
               {list.map((g) => <option key={g.id} value={g.id}>{g.gender} · {g.sizeType}</option>)}
             </select>
-            {list.length === 0 && <div className="hint !text-ft-red">Add a size group in the Size Master page first.</div>}
+            {list.length === 0 && <div className="hint !text-ft-red">Add a gender and type in the Size Master page first.</div>}
           </Field>
           <div className="my-2">
             {(group?.sizes || []).map(({ size }) => (
               <div key={size} className="mb-2 grid max-w-[380px] grid-cols-[90px_1fr] items-center gap-2.5">
-                <label className="text-[13px] font-semibold" htmlFor={`sz${size}`}>Size {size}</label>
+                <label className="text-[13px] font-semibold" htmlFor={`sz${size}`}>{group?.sizeType} {size}</label>
                 <input
                   id={`sz${size}`}
                   className="input-sm w-full text-right disabled:bg-ft-bg"
@@ -198,7 +215,7 @@ export default function Orders() {
               title="Saved orders"
               fileName="orders"
               getData={() => ({
-                head: ['Order no', 'Customer', 'Party no', 'Article', 'Customer/Style no', 'Colour', 'Delivery date', 'Gender · size type', 'Sizes', 'Total', 'Planned', 'Balance'],
+                head: ['Order no', 'Customer', 'Party no', 'Article', 'Customer/Style no', 'Colour', 'Delivery date', 'Gender · type', 'Quantities', 'Total', 'Planned', 'Balance'],
                 rows: shown.map((o) => [
                   o.orderNo, o.customer, o.party, o.article, o.part, o.color, o.due, sizeLabel(o), sizeText(o), o.total, o.planned, o.total - o.planned,
                 ]),
@@ -210,7 +227,10 @@ export default function Orders() {
           <table className="tbl">
             <thead>
               <tr>
-                {['Order no', 'Customer', 'Party no', 'Article', 'Customer/Style no', 'Colour', 'Gender · size type', 'Sizes', 'Total', 'Planned', 'Balance', 'Status', 'Actions'].map((h) => <th key={h}>{h}</th>)}
+                {([['orderNo', 'Order no'], ['customer', 'Customer'], ['party', 'Party no'], ['article', 'Article'], ['part', 'Customer/Style no'], ['color', 'Colour'], ['type', 'Gender · type'], ['sizes', 'Quantities'], ['total', 'Total'], ['planned', 'Planned'], ['balance', 'Balance'], ['status', 'Status']] as const).map(([k, h]) => (
+                  <SortTh key={k} sort={sort} k={k}>{h}</SortTh>
+                ))}
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>

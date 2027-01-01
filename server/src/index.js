@@ -7,7 +7,7 @@ import scan from './routes/scan.js';
 import reports from './routes/reports.js';
 import { adminRouter, authRouter } from './routes/users.js';
 import { authenticate, need } from './auth.js';
-import { migrate } from './migrate.js';
+import { runSqlMigrations } from './runMigrations.js';
 
 const app = express();
 app.use(cors());
@@ -29,6 +29,6 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Server error.' });
 });
 
-await migrate();
+await runSqlMigrations();
 const port = Number(process.env.PORT || 3001);
 app.listen(port, () => console.log(`API running on http://localhost:${port}`));

@@ -5,6 +5,7 @@ import { asyncH, HttpError, loadOrders, PAIRS } from '../lib.js';
 
 const r = Router();
 const str = (v) => String(v || '').trim();
+const GENDERS = ['Men', 'Women', 'Kids'];
 
 /* ---------- Size master: gender + size type -> list of sizes ---------- */
 const validSize = (v) => {
@@ -33,7 +34,7 @@ r.get('/size-groups', asyncH(async (req, res) => {
 r.post('/size-groups', need('sizes'), asyncH(async (req, res) => {
   const gender = str(req.body.gender);
   const sizeType = str(req.body.sizeType);
-  if (!gender) throw new HttpError(400, 'Choose the gender.');
+  if (!GENDERS.includes(gender)) throw new HttpError(400, `Gender must be one of: ${GENDERS.join(', ')}.`);
   if (!sizeType) throw new HttpError(400, 'Enter the size type (e.g. UK, EU, US).');
   const sizes = [...new Set((Array.isArray(req.body.sizes) ? req.body.sizes : []).map(validSize))];
   const conn = await pool.getConnection();
@@ -88,6 +89,13 @@ const lookup = (table) => asyncH(async (req, res) => {
 r.get('/florence/customers', lookup('customers'));
 r.get('/florence/styles', lookup('styles')); // used as "Article"
 r.get('/florence/colors', lookup('colors'));
+/** Production lines = active work centres, in sequence order. */
+r.get('/florence/lines', asyncH(async (req, res) => {
+  const [rows] = await florence.query(
+    `SELECT id, name FROM work_centres WHERE is_active = 1 AND deleted_at IS NULL AND name <> ''
+     ORDER BY COALESCE(sequence_no, 9999), name`);
+  res.json(rows.map((x) => ({ id: x.id, name: x.name })));
+}));
 
 /* ---------- Orders ---------- */
 function readFields(b) {

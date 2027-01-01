@@ -1,15 +1,20 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api, useFetch } from '../api';
 import { useAuth } from '../auth';
-import { Empty, notify, Seg, SegBtn, useConfirm } from '../components/ui';
+import { Empty, notify, Seg, SegBtn, SortTh, useConfirm, useSort } from '../components/ui';
 import { DCOL, DEPTS, fmt, labelOf, nextOf, PAIRS, timeOf } from '../lib/util';
-import type { Card, LogRow } from '../types';
+import type { Card, Line, LogRow } from '../types';
 
 export default function Scan({ prefill }: { prefill: string }) {
-  const { canDept } = useAuth();
+  const { canDept, user } = useAuth();
   const allowed = DEPTS.map((_, i) => i).filter((i) => canDept(i + 1));
   const [dept, setDept] = useState(allowed[0] ?? 0);
   const [act, setAct] = useState<'IN' | 'OUT'>('IN');
+  const [picked, setPicked] = useState(false); // operator clicked IN / OUT themselves
+  const allLines = useFetch<Line[]>('/florence/lines');
+  const myLines = (allLines.data || []).filter((l) => user.isAdmin || !user.lines.length || user.lines.includes(l.id));
+  const [lineSel, setLineSel] = useState(0);
+  const lineId = myLines.some((l) => l.id === lineSel) ? lineSel : myLines[0]?.id ?? 0;
   const [jc, setJc] = useState(prefill);
   const [card, setCard] = useState<Card | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -22,6 +27,7 @@ export default function Scan({ prefill }: { prefill: string }) {
     allowed.includes(dept) ? `/scan/log?dept=${dept + 1}&mode=${mode}&search=${encodeURIComponent(search)}` : null,
   );
   const name = DEPTS[dept];
+  const { rows: logRows, sort } = useSort(log.data?.rows || [], (r, k) => r[k as keyof LogRow]);
 
   // look up the typed / scanned job card
   const [stamp, setStamp] = useState(0);
@@ -47,21 +53,26 @@ export default function Scan({ prefill }: { prefill: string }) {
   // Default action: IN, unless this job card is already IN at the selected department -> OUT.
   const cardOpen = card?.open ?? 0;
   useEffect(() => {
-    setAct(cardOpen === dept + 1 ? 'OUT' : 'IN');
-  }, [card?.id, cardOpen, dept]);
+    if (!picked) setAct(cardOpen === dept + 1 ? 'OUT' : 'IN');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card?.id, cardOpen, dept, picked]);
+  useEffect(() => setPicked(false), [dept]);
 
   async function onKey(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key !== 'Enter') return;
     e.preventDefault();
     try {
-      // A scanner types and presses Enter faster than the lookup, so work out the default action here.
-      let action = act;
+      // A scanner types and presses Enter faster than the lookup, so read the card again here.
       const id = jc.trim().toUpperCase();
-      if (card?.id !== id) {
-        const c = await api.get<Card>(`/jobcards/${encodeURIComponent(id)}`).catch(() => null);
-        action = c && c.open === dept + 1 ? 'OUT' : 'IN';
+      const c = card?.id === id ? card : await api.get<Card>(`/jobcards/${encodeURIComponent(id)}`).catch(() => null);
+      // Keep the action the operator chose. Only guess it when they haven't touched it.
+      const action = picked ? act : c && c.open === dept + 1 ? 'OUT' : 'IN';
+      if (action === 'OUT' && c && c.open !== dept + 1) {
+        throw new Error(`${c.id} is not IN at ${name}. Scan IN first.`);
       }
-      const r = await api.post<{ message: string }>('/scan', { cardNo: jc, dept: dept + 1, action });
+      if (dept === 2 && action === 'IN' && !lineId) throw new Error('Choose the line first.');
+      const r = await api.post<{ message: string }>('/scan', { cardNo: jc, dept: dept + 1, action, lineId: lineId || undefined });
+      setPicked(false);
       notify({ text: r.message, ok: true });
       setJc('');
       setStamp((s) => s + 1);
@@ -109,9 +120,19 @@ export default function Scan({ prefill }: { prefill: string }) {
         </Seg>
         <div className="mb-1.5 text-xs text-ft-muted">Action</div>
         <Seg cols={2}>
-          <SegBtn on={act === 'IN'} color="#22A552" onClick={() => setAct('IN')}>IN</SegBtn>
-          <SegBtn on={act === 'OUT'} color="#E8730C" onClick={() => setAct('OUT')}>OUT</SegBtn>
+          <SegBtn on={act === 'IN'} color="#22A552" onClick={() => { setAct('IN'); setPicked(true); }}>IN</SegBtn>
+          <SegBtn on={act === 'OUT'} color="#E8730C" onClick={() => { setAct('OUT'); setPicked(true); }}>OUT</SegBtn>
         </Seg>
+
+        {dept === 2 && act === 'IN' && (
+          <div className="mb-3.5 max-w-xs">
+            <label className="lbl" htmlFor="line">Line</label>
+            <select id="line" className="input" value={lineId} onChange={(e) => setLineSel(Number(e.target.value))}>
+              {myLines.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+            {allLines.data && myLines.length === 0 && <div className="hint !text-ft-red">No line is available for your role.</div>}
+          </div>
+        )}
 
         <div className="mb-3.5">
           <label className="lbl" htmlFor="jc">Job card / barcode</label>
@@ -164,9 +185,15 @@ export default function Scan({ prefill }: { prefill: string }) {
         </div>
         <div className="scroll">
           <table className="tbl">
-            <thead><tr>{['Job card', 'Batch', 'Customer', 'Customer/Style no', `Status at ${name}`, 'Last scan'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
+            <thead>
+              <tr>
+                {([['id', 'Job card'], ['batch', 'Batch'], ['customer', 'Customer'], ['part', 'Customer/Style no'], ['status', `Status at ${name}`], ['lastScan', 'Last scan']] as const).map(([k, h]) => (
+                  <SortTh key={k} sort={sort} k={k}>{h}</SortTh>
+                ))}
+              </tr>
+            </thead>
             <tbody>
-              {(log.data?.rows || []).map((r) => (
+              {logRows.map((r) => (
                 <tr key={r.id} className="click" title="Click to load this job card" onClick={() => { setJc(r.id); input.current?.focus(); }}>
                   <td><b>{r.id}</b></td><td>{r.batch}</td><td>{r.customer}</td><td>{r.part}</td><td>{r.status}</td><td>{timeOf(r.lastScan)}</td>
                 </tr>

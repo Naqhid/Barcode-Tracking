@@ -68,6 +68,12 @@ export interface User {
   isAdmin: boolean;
   pages: string[];
   depts: number[]; // 1..4
+  lines: number[]; // Closing Line ids from florence; empty = all lines
+}
+
+export interface Line {
+  id: number;
+  name: string;
 }
 
 export interface Role {
@@ -76,6 +82,7 @@ export interface Role {
   isAdmin: boolean;
   pages: string[];
   depts: number[];
+  lines: number[];
   users: number;
 }
 

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useFetch } from '../api';
-import { CardBadge, Empty } from '../components/ui';
+import { CardBadge, Empty, SortTh, useSort } from '../components/ui';
 import ExportMenu from '../components/ExportMenu';
 import { labelOf, nextOf, PAIRS } from '../lib/util';
 import type { Card } from '../types';
@@ -9,6 +9,7 @@ export default function JobCards({ onOpen }: { onOpen: (id: string) => void }) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
   const { data } = useFetch<Card[]>(`/jobcards?status=${status}&search=${encodeURIComponent(search)}`);
+  const { rows, sort } = useSort(data || [], (c, k) => (k === 'status' ? labelOf(c) : k === 'next' ? nextOf(c) : k === 'pairs' ? PAIRS : c[k as keyof Card]));
 
   return (
     <div className="panel">
@@ -34,9 +35,15 @@ export default function JobCards({ onOpen }: { onOpen: (id: string) => void }) {
       <div className="hint mb-2">Click a job card to open it in the scan form.</div>
       <div className="scroll">
         <table className="tbl">
-          <thead><tr>{['Job card', 'Batch', 'Customer', 'Article', 'Customer/Style no', 'Pairs', 'Location / status', 'Next step'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
+          <thead>
+            <tr>
+              {([['id', 'Job card'], ['batch', 'Batch'], ['customer', 'Customer'], ['article', 'Article'], ['part', 'Customer/Style no'], ['pairs', 'Pairs'], ['status', 'Location / status'], ['next', 'Next step']] as const).map(([k, h]) => (
+                <SortTh key={k} sort={sort} k={k}>{h}</SortTh>
+              ))}
+            </tr>
+          </thead>
           <tbody>
-            {(data || []).map((c) => (
+            {rows.map((c) => (
               <tr key={c.id} className="click" onClick={() => onOpen(c.id)}>
                 <td><b>{c.id}</b></td><td>{c.batch}</td><td>{c.customer}</td><td>{c.article}</td><td>{c.part}</td>
                 <td>{PAIRS}</td><td><CardBadge c={c} /></td><td>{nextOf(c)}</td>

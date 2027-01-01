@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
-import { canDept, need } from '../auth.js';
+import { canDept, canLine, need } from '../auth.js';
+import { florence } from '../db.js';
 import { asyncH, CARD_SELECT, cardDto, DEPTS, HttpError, PAIRS } from '../lib.js';
 
 const r = Router();
@@ -44,6 +45,17 @@ r.post('/scan', need('scan'), asyncH(async (req, res) => {
   if (!canDept(req.user, d)) throw noDept(d);
   const name = DEPTS[d - 1];
 
+  // Closing Line IN must say which production line (florence work centre) is taking the card.
+  let lineId = null;
+  if (d === 3 && act === 'IN') {
+    lineId = Number(req.body.lineId);
+    if (!Number.isInteger(lineId) || lineId <= 0) throw new HttpError(400, 'Choose the line for Closing Line IN.');
+    if (!canLine(req.user, lineId)) throw new HttpError(403, 'Your role cannot scan for this line.');
+    const [[ln]] = await florence.query(
+      'SELECT COUNT(*) n FROM work_centres WHERE id = ? AND is_active = 1 AND deleted_at IS NULL', [lineId]);
+    if (!ln.n) throw new HttpError(400, 'That line is not available.');
+  }
+
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -67,7 +79,7 @@ r.post('/scan', need('scan'), asyncH(async (req, res) => {
       done = d;
       open = 0;
     }
-    await conn.query('UPDATE job_cards SET done_depts = ?, open_dept = ? WHERE id = ?', [done, open, c.id]);
+    await conn.query('UPDATE job_cards SET done_depts = ?, open_dept = ?, line_id = COALESCE(?, line_id) WHERE id = ?', [done, open, lineId, c.id]);
     await conn.query('INSERT INTO scan_logs (job_card_id, dept, action) VALUES (?,?,?)', [c.id, d, act]);
     await conn.commit();
     res.json({ message: `${cardNo} · ${name} ${act} recorded.` });
@@ -93,7 +105,7 @@ r.post('/scan/undo', need('scan'), asyncH(async (req, res) => {
     const { id, dept, action } = logs[0];
     if (!canDept(req.user, dept)) throw noDept(dept);
     // IN at d  -> back to "completed d-1, not IN". OUT at d -> back to "IN at d".
-    if (action === 'IN') await conn.query('UPDATE job_cards SET open_dept = 0 WHERE id = ?', [rows[0].id]);
+    if (action === 'IN') await conn.query('UPDATE job_cards SET open_dept = 0, line_id = IF(?, NULL, line_id) WHERE id = ?', [dept === 3, rows[0].id]);
     else await conn.query('UPDATE job_cards SET done_depts = ?, open_dept = ? WHERE id = ?', [dept - 1, dept, rows[0].id]);
     await conn.query('DELETE FROM scan_logs WHERE id = ?', [id]);
     await conn.commit();
