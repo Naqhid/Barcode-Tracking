@@ -89,6 +89,7 @@ const lookup = (table) => asyncH(async (req, res) => {
 r.get('/florence/customers', lookup('customers'));
 r.get('/florence/styles', lookup('styles')); // used as "Article"
 r.get('/florence/colors', lookup('colors'));
+r.get('/florence/leathers', lookup('leather'));
 /** Production lines = active work centres, in sequence order. */
 r.get('/florence/lines', asyncH(async (req, res) => {
   const [rows] = await florence.query(
@@ -106,6 +107,11 @@ function readFields(b) {
     part: str(b.part).toUpperCase(),
     color: str(b.color),
     due: str(b.due) || null,
+    leatherGroup: str(b.leatherGroup).slice(0, 80),
+    leather: str(b.leather).slice(0, 160),
+    norms: str(b.norms).slice(0, 40),
+    classement: str(b.classement).slice(0, 60),
+    fit: str(b.fit).slice(0, 60),
   };
   if (!o.customer) throw new HttpError(400, 'Enter the customer name.');
   if (!o.party) throw new HttpError(400, 'Enter the party number.');
@@ -151,8 +157,10 @@ r.post('/orders', need('orders'), asyncH(async (req, res) => {
   try {
     await conn.beginTransaction();
     const [ins] = await conn.query(
-      'INSERT INTO orders (order_no, customer, party_no, article, part_no, color, due_date, size_group_id) VALUES (?,?,?,?,?,?,?,?)',
-      [orderNo, o.customer, o.party, o.article, o.part, o.color, o.due, groupId]);
+      `INSERT INTO orders (order_no, customer, party_no, article, part_no, color, due_date, size_group_id,
+                           leather_group, leather, norms, classement_no, fit) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [orderNo, o.customer, o.party, o.article, o.part, o.color, o.due, groupId,
+        o.leatherGroup, o.leather, o.norms, o.classement, o.fit]);
     await conn.query('INSERT INTO order_sizes (order_id, size_no, qty) VALUES ?',
       [sizes.map(([s, q]) => [ins.insertId, s, q])]);
     await conn.commit();
@@ -179,8 +187,9 @@ r.put('/orders/:orderNo', need('orders'), asyncH(async (req, res) => {
   try {
     await conn.beginTransaction();
     await conn.query(
-      'UPDATE orders SET customer=?, party_no=?, article=?, part_no=?, color=?, due_date=? WHERE id=?',
-      [o.customer, o.party, o.article, o.part, o.color, o.due, cur.id]);
+      `UPDATE orders SET customer=?, party_no=?, article=?, part_no=?, color=?, due_date=?,
+              leather_group=?, leather=?, norms=?, classement_no=?, fit=? WHERE id=?`,
+      [o.customer, o.party, o.article, o.part, o.color, o.due, o.leatherGroup, o.leather, o.norms, o.classement, o.fit, cur.id]);
     if (sz) {
       await conn.query('UPDATE orders SET size_group_id = ? WHERE id = ?', [sz.groupId, cur.id]);
       await conn.query('DELETE FROM order_sizes WHERE order_id = ?', [cur.id]);

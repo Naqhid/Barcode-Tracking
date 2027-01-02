@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { pool } from '../db.js';
 import { canDept, canLine, need } from '../auth.js';
 import { florence } from '../db.js';
-import { asyncH, CARD_SELECT, cardDto, DEPTS, HttpError, PAIRS } from '../lib.js';
+import { asyncH, CARD_SELECT, DEPTS, HttpError, PAIRS, withTray } from '../lib.js';
 
 const r = Router();
 const noDept = (d) => new HttpError(403, `Your role cannot scan ${DEPTS[d - 1]}.`);
@@ -24,13 +24,13 @@ r.get('/jobcards', need('jobs', 'scan', 'planning'), asyncH(async (req, res) => 
   const [rows] = await pool.query(
     `${CARD_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY j.id LIMIT ?`,
     [...args, limit]);
-  res.json(rows.map(cardDto));
+  res.json(await withTray(pool, rows));
 }));
 
 r.get('/jobcards/:cardNo', need('jobs', 'scan', 'planning'), asyncH(async (req, res) => {
   const [rows] = await pool.query(`${CARD_SELECT} WHERE j.card_no = ?`, [req.params.cardNo.toUpperCase()]);
   if (!rows.length) throw new HttpError(404, 'Job card not found.');
-  res.json(cardDto(rows[0]));
+  res.json((await withTray(pool, rows))[0]);
 }));
 
 /* ---------- Scan ----------

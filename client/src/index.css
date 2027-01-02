@@ -80,6 +80,14 @@ body {
     width: 100%;
     margin: 0;
     padding: 0;
-    grid-template-columns: repeat(3, 1fr) !important;
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 10px !important;
+  }
+  .tray-slip,
+  .tray-slip *,
+  .cutting-slip,
+  .cutting-slip * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 }

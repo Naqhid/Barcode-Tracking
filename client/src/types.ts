@@ -6,6 +6,11 @@ export interface Order {
   part: string; // Customer / style no
   color: string;
   due: string;
+  leatherGroup: string;
+  leather: string;
+  norms: string;
+  classement: string;
+  fit: string;
   sizeGroupId: number | null;
   gender: string;
   sizeType: string;
@@ -23,6 +28,12 @@ export interface Card {
   article: string;
   part: string;
   color: string;
+  leatherGroup: string;
+  leather: string;
+  norms: string;
+  classement: string;
+  fit: string;
+  tray?: { no: number; total: number; sizes: { size: number; qty: number }[] };
   done: number; // departments completed, 4 = packed
   open: number; // department currently IN (1..4), 0 = none
 }

@@ -53,6 +53,147 @@ async function downloadTemplate(open: Order[]) {
   XLSX.writeFile(wb, 'plan-template.xlsx');
 }
 
+const SLIP_COLS = 9;
+const td = 'border border-ft-text px-2 py-1.5';
+
+/** Tray slip: party / job / order details, a size grid with this card's pairs per size, and the barcode. */
+function TraySlip({ c }: { c: Card }) {
+  const sizes = c.tray?.sizes || [];
+  const perRow = SLIP_COLS - 1;
+  const chunks: { size: number; qty: number }[][] = [];
+  for (let i = 0; i < sizes.length; i += perRow) chunks.push(sizes.slice(i, i + perRow));
+  if (!chunks.length) chunks.push([]);
+  const Label = ({ children, span = 2 }: { children: string; span?: number }) => (
+    <td colSpan={span} className={`${td} font-bold uppercase`}>{children}</td>
+  );
+  const Value = ({ children, span }: { children: React.ReactNode; span: number }) => (
+    <td colSpan={span} className={`${td} text-[15px] font-bold`}>{children}</td>
+  );
+  return (
+    <table className="tray-slip w-full break-inside-avoid border-collapse border-2 border-ft-text bg-white text-[13px] italic">
+      <tbody>
+        <tr><td colSpan={SLIP_COLS} className={`${td} py-2 text-center text-xl font-bold`}>TRAY SLIP</td></tr>
+        <tr><Label>Party no</Label><Value span={7}>{c.party}</Value></tr>
+        <tr><Label>Job no</Label><Value span={2}>{c.batch}</Value><Label>Ord no</Label><Value span={3}>{c.orderNo}</Value></tr>
+        <tr><Label>Tray no</Label><Value span={7}>{c.tray?.no ?? ''}</Value></tr>
+        <tr><Label>Article</Label><Value span={7}>{c.article}</Value></tr>
+        <tr><Label>Color</Label><Value span={7}>{c.color}</Value></tr>
+        {chunks.map((chunk, ci) => {
+          const last = ci === chunks.length - 1;
+          const pad = Array.from({ length: perRow - chunk.length });
+          return [
+            <tr key={`h${ci}`} className="tray-head bg-[#DCE9F7] text-center font-bold">
+              {chunk.map((s) => <td key={s.size} className={td}>{s.size}</td>)}
+              {pad.map((_, i) => <td key={`p${i}`} className={td}>&nbsp;</td>)}
+              <td className={td}>{last ? 'Total' : ''}</td>
+            </tr>,
+            <tr key={`q${ci}`} className="text-center font-bold">
+              {chunk.map((s) => <td key={s.size} className={`${td} text-[15px]`}>{s.qty || ''}</td>)}
+              {pad.map((_, i) => <td key={`p${i}`} className={td}>&nbsp;</td>)}
+              <td className={`${td} text-[15px]`}>{last ? c.tray?.total : ''}</td>
+            </tr>,
+          ];
+        })}
+        <tr>
+          <td colSpan={SLIP_COLS} className={`${td} not-italic`}>
+            <div className="h-11"><Code39 text={c.id} /></div>
+            <div className="mt-0.5 text-center text-xs font-bold">{c.id}</div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+interface CutGroup { key: string; batch: string; card: Card; sizes: { size: number; qty: number }[]; total: number }
+
+/** One cutting slip per batch + order: the size quantities of all its job cards added up. */
+function groupForCutting(cards: Card[]): CutGroup[] {
+  const map = new Map<string, CutGroup>();
+  for (const c of cards) {
+    const k = `${c.batch}|${c.orderNo}`;
+    let g = map.get(k);
+    if (!g) map.set(k, (g = { key: k, batch: c.batch, card: c, sizes: (c.tray?.sizes || []).map((s) => ({ size: s.size, qty: 0 })), total: 0 }));
+    for (const s of c.tray?.sizes || []) {
+      const t = g.sizes.find((x) => x.size === s.size);
+      if (t) t.qty += s.qty;
+      g.total += s.qty;
+    }
+  }
+  return [...map.values()];
+}
+
+const cell = 'border border-ft-text px-2 py-1.5';
+const today = () => {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${String(d.getFullYear()).slice(2)}`;
+};
+
+/** Assortment plan cum cutting slip. Leather, norms, co-efficiency and fit are filled in by hand. */
+function CuttingSlip({ g }: { g: CutGroup }) {
+  const c = g.card;
+  const per = 9;
+  const chunks: { size: number; qty: number }[][] = [];
+  for (let i = 0; i < g.sizes.length; i += per - 1) chunks.push(g.sizes.slice(i, i + per - 1));
+  if (!chunks.length) chunks.push([]);
+  const L = ({ children }: { children: string }) => <td className={`${cell} text-center font-semibold`}>{children}</td>;
+  const V = ({ children }: { children?: React.ReactNode }) => <td className={`${cell} text-center`}>{children}</td>;
+  return (
+    <div className="cutting-slip col-span-full break-inside-avoid border-2 border-ft-text bg-white text-[12px] italic">
+      <div className={`${cell} text-center font-bold`}>FLORENCE SHOE COMPANY PVT LTD-A1 -AMBUR</div>
+      <div className={`${cell} text-center text-[14px] font-bold`}>ASSORTMENT PLAN CUM CUTTING SLIP</div>
+      <table className="w-full table-fixed border-collapse">
+        <tbody>
+          <tr><L>Ord No</L><V>{c.orderNo}</V><L>Job No</L><V>{g.batch}</V><L>Cust Co-Efficiency</L><V /></tr>
+          <tr><L>Art/Col</L><V>{c.article} / {c.color}</V><L>Party No</L><V>{c.party}</V><L>Florence Co-Efficiency</L><V /></tr>
+          <tr><L>Classement No</L><V>{c.classement}</V><L>Fit</L><V>{c.fit}</V><L>Date</L><V>{today()}</V></tr>
+        </tbody>
+      </table>
+      <div className="h-4" />
+      <table className="w-full table-fixed border-collapse">
+        <thead>
+          <tr>
+            <L>Group</L>
+            <th colSpan={3} className={`${cell} text-center font-semibold`}>Leather</th>
+            <L>Norms</L><L>UOM</L><L>Reqd</L><L>Issued</L><L>Excess</L>
+          </tr>
+        </thead>
+        <tbody>
+          {[0, 1].map((r) => (
+            <tr key={r}>
+              <V><span className="block h-6">{r === 0 ? c.leatherGroup : ''}</span></V>
+              <td colSpan={3} className={`${cell} text-center`}>{r === 0 ? c.leather : ''}</td>
+              <V>{r === 0 ? c.norms : ''}</V><V>{r === 0 && c.leather ? 'Sqft' : ''}</V><V /><V /><V />
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="h-4" />
+      <table className="w-full table-fixed border-collapse">
+        <tbody>
+          {chunks.map((chunk, ci) => {
+            const last = ci === chunks.length - 1;
+            const pad = Array.from({ length: per - 1 - chunk.length });
+            return [
+              <tr key={`h${ci}`} className="cut-head bg-[#DCE1EA] text-center font-semibold">
+                {chunk.map((s) => <td key={s.size} className={cell}>{s.size}</td>)}
+                {pad.map((_, i) => <td key={`p${i}`} className={cell}>&nbsp;</td>)}
+                <td className={cell}>{last ? 'Total' : ''}</td>
+              </tr>,
+              <tr key={`q${ci}`} className="text-center font-semibold">
+                {chunk.map((s) => <td key={s.size} className={cell}>{s.qty || ''}</td>)}
+                {pad.map((_, i) => <td key={`p${i}`} className={cell}>&nbsp;</td>)}
+                <td className={cell}>{last ? g.total : ''}</td>
+              </tr>,
+            ];
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function Planning() {
   const orders = useFetch<Order[]>('/orders');
   const [mode, setMode] = useState<'orders' | 'bulk'>('orders');
@@ -147,6 +288,7 @@ export default function Planning() {
   /* job card workflow */
   const [dept, setDept] = useState(0);
   const [sheet, setSheet] = useState<Card[] | null>(null);
+  const [slip, setSlip] = useState<'tray' | 'cutting'>('tray');
   const [genInfo, setGenInfo] = useState('Select a process, then generate the job cards.');
 
   async function deleteBatch(b: BatchRow) {
@@ -165,6 +307,7 @@ export default function Planning() {
   async function generate() {
     const cards = await api.get<Card[]>('/jobcards?limit=10000');
     setSheet(cards);
+    setSlip(dept === 0 ? 'cutting' : 'tray'); // Cutting gets the cutting slip, other processes the tray slip
     setGenInfo(`${cards.length} ${DEPTS[dept]} job cards generated.`);
     setTimeout(() => document.getElementById('jcPanel')?.scrollIntoView({ behavior: 'smooth' }), 50);
   }
@@ -290,28 +433,11 @@ export default function Planning() {
             <h2 className="!mb-0">{DEPTS[dept]} job cards</h2>
             <div className="hint">{sheet.length} cards · {PAIRS} pairs each</div>
           </div>
-          <div className="print-area mt-3 grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3">
-            {sheet.map((c) => (
-              <div key={c.id} className="break-inside-avoid rounded-lg border-2 border-ft-text bg-white p-2.5 text-xs">
-                <div className="mb-2 flex justify-between border-b-2 border-ft-text pb-1.5 text-[13px]"><b>JOB CARD</b><span>{DEPTS[dept]}</span></div>
-                <div className="mb-1 h-11"><Code39 text={c.id} /></div>
-                <div className="mb-1.5 text-[13px] font-bold">{c.id} · {c.batch}</div>
-                <table className="w-full border-collapse">
-                  <tbody>
-                    {[['Customer', c.customer], ['Article', c.article], ['Color', c.color], ['Order no', c.orderNo], ['Customer/Style no', c.part], ['Pairs', PAIRS]].map(([k, v]) => (
-                      <tr key={k as string}>
-                        <td className="w-2/5 border-b border-ft-line px-1 py-[3px] text-ft-muted">{k}</td>
-                        <td className="border-b border-ft-line px-1 py-[3px]">{v}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <div className="mt-2 flex items-center gap-2 font-bold">
-                  <span>IN</span><i className="inline-block h-3.5 w-3.5 border-2 border-ft-text" />
-                  <span>OUT</span><i className="inline-block h-3.5 w-3.5 border-2 border-ft-text" />
-                </div>
-              </div>
-            ))}
+          <Tabs items={[['cutting', 'Cutting slip (per batch & order)'], ['tray', 'Tray slip (per job card)']]} value={slip} onChange={setSlip} />
+          <div className="print-area mt-3 grid grid-cols-[repeat(auto-fill,minmax(380px,1fr))] gap-4">
+            {slip === 'tray'
+              ? sheet.map((c) => <TraySlip key={c.id} c={c} />)
+              : groupForCutting(sheet).map((g) => <CuttingSlip key={g.key} g={g} />)}
           </div>
         </div>
       )}

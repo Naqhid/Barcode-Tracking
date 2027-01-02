@@ -6,7 +6,10 @@ import { DCOL, fmt, GREEN, GREY, PAIRS } from '../lib/util';
 import type { Order, SizeGroup } from '../types';
 
 interface Lookup { name: string; code: string }
-const EMPTY = { customer: '', orderNo: '', party: '', due: '', article: '', part: '', color: '' };
+const EMPTY = {
+  customer: '', orderNo: '', party: '', due: '', article: '', part: '', color: '',
+  leatherGroup: '', leather: '', norms: '', classement: '', fit: '',
+};
 const sizeText = (o: Order) =>
   Object.entries(o.sizes).filter(([, q]) => q > 0).map(([k, q]) => `${k}: ${fmt(q)}`).join(', ');
 const errMsg = (e: unknown) => (e as Error).message;
@@ -17,6 +20,7 @@ export default function Orders() {
   const customers = useFetch<Lookup[]>('/florence/customers');
   const styles = useFetch<Lookup[]>('/florence/styles');
   const colors = useFetch<Lookup[]>('/florence/colors');
+  const leathers = useFetch<Lookup[]>('/florence/leathers');
   // keep an existing value (e.g. an older order) selectable even if it isn't in the florence list
   const withCurrent = (list: Lookup[] | null, cur: string) => {
     const names = (list || []).map((x) => x.name);
@@ -54,7 +58,10 @@ export default function Orders() {
 
   function startEdit(o: Order) {
     setEditing(o);
-    setForm({ customer: o.customer, orderNo: o.orderNo, party: o.party, due: o.due, article: o.article, part: o.part, color: o.color });
+    setForm({
+      customer: o.customer, orderNo: o.orderNo, party: o.party, due: o.due, article: o.article, part: o.part, color: o.color,
+      leatherGroup: o.leatherGroup, leather: o.leather, norms: o.norms, classement: o.classement, fit: o.fit,
+    });
     setQty(Object.fromEntries(Object.entries(o.sizes).map(([k, q]) => [Number(k), q])));
     setGroupId(o.sizeGroupId);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -106,6 +113,11 @@ export default function Orders() {
     ['article', 'Article', 'e.g. Derby Classic'],
     ['part', 'Customer/Style no', 'e.g. UP-1004'],
     ['color', 'Colour', 'e.g. Tan'],
+    ['leatherGroup', 'Material group (cutting slip)', 'e.g. Lining Leather'],
+    ['leather', 'Leather (cutting slip)', ''],
+    ['norms', 'Norms (cutting slip)', 'e.g. 1.25'],
+    ['classement', 'Classement no (cutting slip)', ''],
+    ['fit', 'Fit (cutting slip)', 'e.g. EM-FIT'],
   ];
 
   const sizeLabel = (o: Order) => (o.gender ? `${o.gender} · ${o.sizeType}` : '—');
@@ -143,11 +155,11 @@ export default function Orders() {
           <div className="grid gap-3 sm:grid-cols-2">
             {inputs.map(([k, label, ph, type]) => (
               <Field key={k} label={label}>
-                {k === 'customer' || k === 'article' || k === 'color' ? (
+                {k === 'customer' || k === 'article' || k === 'color' || k === 'leather' ? (
                   <Combobox
                     value={form[k]}
-                    onChange={(v) => (k === 'color' ? setForm({ ...form, color: v }) : pick(k, v))}
-                    options={withCurrent(k === 'customer' ? customers.data : k === 'article' ? styles.data : colors.data, form[k])}
+                    onChange={(v) => (k === 'color' || k === 'leather' ? setForm({ ...form, [k]: v }) : pick(k, v))}
+                    options={withCurrent(k === 'customer' ? customers.data : k === 'article' ? styles.data : k === 'leather' ? leathers.data : colors.data, form[k])}
                     placeholder={`Select ${label.toLowerCase()}`}
                   />
                 ) : (
